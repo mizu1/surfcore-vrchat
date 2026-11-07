@@ -119,6 +119,8 @@ export function createVrchatApiService({ vrchat, stateDir, pluginLog = () => {} 
         fail(res, 400, 'vrchat.asr-empty', '收到空音频', '检查 VRChat 侧是否真的传了音频字节');
         return;
       }
+      // 诊断用：日志里有“收到语音”才说明 VRChat 侧真的把音频发到了；没有就是发送端没接。
+      pluginLog(`[vrchat] 收到语音 ${audio.length} bytes（${mime}）`);
       const numberParam = (name, fallback) => {
         const n = Number(url.searchParams.get(name));
         return Number.isFinite(n) && n > 0 ? n : fallback;

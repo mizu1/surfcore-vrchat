@@ -1086,6 +1086,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
 
     try {
       const sent = await sendPromptNow({ reason: 'voice', text, image: shot });
+      pluginLog(`[vrchat] 语音识别完成：${asr.result.segments.length} 段 / ${asr.result.speakers.length} 位说话人 / ${asr.latencyMs}ms，已送进会话${shot ? '（含截图）' : '（无截图）'}`);
       return {
         ok: true,
         sessionId: sent.sessionId,
