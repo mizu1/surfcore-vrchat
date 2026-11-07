@@ -156,7 +156,7 @@ console.log('## 6.5 ASR 结果收敛 / 上下文 / WAV 封装');
   ok(r.segments.length === 2 && r.speakers.join(',') === 'S01,S02', '按 MOSS 响应保留 segments/speakers');
   ok(r.text.startsWith('各位好') && r.duration === 12, '保留整段 text 与 duration');
   const block = buildAsrContextBlock(r, { speaker: '主人', isTarget: true, confidence: 0.93 });
-  for (const needle of ['【VRChat 语音', 'S01', 'S02', '0.2–4.6s', '识别', '临时', '主人', '0.93']) {
+  for (const needle of ['【VRChat 语音', 'S01', 'S02', '0.2–4.6s', '识别', '临时', '主人', '0.93', '2 位说话人']) {
     ok(block.includes(needle), `上下文包含「${needle}」`);
   }
   ok(!block.includes('undefined'), '上下文没有 undefined');

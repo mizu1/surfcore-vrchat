@@ -105,6 +105,9 @@ export function buildAsrContextBlock(result, { speaker = '', isTarget = false, c
       lines.push(`- 这次识别到的是 ${clip(speaker, 40) || '一位访客'}（未匹配主人声纹）。`);
     }
   }
+  if (data.speakers?.length) {
+    lines.push(`- 本次识别到 ${data.speakers.length} 位说话人：${data.speakers.join('、')}。`);
+  }
   if (data.segments?.length) {
     for (const seg of data.segments) {
       const who = seg.speaker ? `说话人 ${seg.speaker}` : '说话人';
