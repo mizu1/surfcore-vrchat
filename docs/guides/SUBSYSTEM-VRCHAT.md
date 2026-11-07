@@ -146,6 +146,24 @@ curl -X POST "$BASE/dsh-surfcore/vrchat-api/asr?sampleRate=16000&channels=1&spea
 - ASR 失败/超时会返回 `code+hint`，同时给模型一轮“没听清”的上下文（不编造）。
 - 设置页 **VRChat → 语音识别** 可以填地址、测试 `/health`、开关自动截图。
 
+Python（VRChat 侧 VAD 一句话结束后的最小发送示例）：
+
+```python
+import json, os, urllib.request
+
+host = json.load(open(os.path.expanduser("~/.dsh/surfcore/vrchat/host.json"), encoding="utf-8"))
+url = (f"{host['baseUrl']}{host['api']}/asr"
+       "?sampleRate=16000&channels=1&speaker=主人&isTarget=1&confidence=0.91")
+req = urllib.request.Request(
+    url,
+    data=wav_bytes,                       # 整段单句音频；PCM 也可，带 sampleRate/channels
+    headers={"x-vrchat-token": host["token"], "Content-Type": "audio/wav"},
+    method="POST",
+)
+with urllib.request.urlopen(req, timeout=180) as response:
+    print(json.load(response))            # {ok, transcription:{segments...}, shot...}
+```
+
 ## 5. 本地接口（给仓库外的 VRChat 注入器）
 
 发现文件：`~/.dsh/surfcore/vrchat/host.json`
