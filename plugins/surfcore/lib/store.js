@@ -158,6 +158,13 @@ export const DEFAULT_UNIFIED = {
       timeoutMs: 25000,
     },
     hotkey: { enabled: true, key: 'P', minGapMs: 1500 },
+    // MOSS-Transcribe-Diarize 常驻服务（完整转写端点；只填 base 会自动补 /v1/audio/transcriptions）。
+    asr: {
+      enabled: true,
+      url: 'http://127.0.0.1:8099/v1/audio/transcriptions',
+      timeoutMs: 180000,
+      autoScreenshot: true,
+    },
   },
   extensions: { enabled: true, disabled: [] },
   platforms: {

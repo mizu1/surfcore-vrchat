@@ -7835,11 +7835,13 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
       useStyleOnce();
       const [st, setSt] = useState(null);
       const [shot, setShot] = useState(null);
+      const [asrTest, setAsrTest] = useState(null);
       const [err, setErr] = useState("");
       const [busy, setBusy] = useState("");
       const cfg = unified?.vrchat && typeof unified.vrchat === "object" ? unified.vrchat : {};
       const capture = cfg.capture && typeof cfg.capture === "object" ? cfg.capture : {};
       const hotkey = cfg.hotkey && typeof cfg.hotkey === "object" ? cfg.hotkey : {};
+      const asr = cfg.asr && typeof cfg.asr === "object" ? cfg.asr : {};
       const status = st ?? overview?.vrchat ?? {};
       const watcher = status.watcher && typeof status.watcher === "object" ? status.watcher : {};
       const pathOf = (path) => (Array.isArray(path) ? path : String(path).split("."));
@@ -7887,6 +7889,19 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
       const newSession = () => act("attach", () => api("/vrchat/attach", { method: "POST", body: { force: true } }), "✓ 已开新对话");
       const restartWatcher = () => act("watcher", () => api("/vrchat/restart-watcher", { method: "POST", body: {} }), "✓ 监视器已重启");
       const openShots = () => act("open", () => api("/vrchat/open-shots", { method: "POST", body: {} }), "✓ 已打开截图目录");
+      const testAsr = async () => {
+        setBusy("asr");
+        setErr("");
+        setAsrTest(null);
+        try {
+          const r = await api("/vrchat/asr-test", { method: "POST", body: {} });
+          setAsrTest(r);
+          if (r?.ok) toast?.("✓ ASR 连接正常");
+          else setErr(`${r?.error || "ASR 连接失败"}${r?.code ? `（${r.code}）` : ""}${r?.hint ? `\n下一步：${r.hint}` : ""}`);
+        } catch (e) {
+          setErr(`${e.message}${e.code ? `（${e.code}）` : ""}${e.hint ? `\n下一步：${e.hint}` : ""}`);
+        } finally { setBusy(""); }
+      };
 
       const kv = (key, value) => h("div", { className: "qbw-kv", key }, h("span", null, key), h("span", null, value));
       const field = (label, hint, path, extra = {}) => h(Field, {
@@ -7912,6 +7927,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
           kv("监视器", watcher.running ? `运行中${Number(watcher.restarts) ? ` · 重启 ${watcher.restarts} 次` : ""}` : `未启动${watcher.lastError ? `：${watcher.lastError}` : ""}`),
           kv("热键", `${hotkey.key || "P"}${hotkey.enabled === false ? "（已关）" : " · 仅在游戏前台注册/截获"}`),
           kv("截图", `${capture.maxWidth || 1280}px · ${capture.format || "jpeg"} · 质量 ${capture.quality || 82}`),
+          kv("语音识别", asr.enabled === false ? "已关闭" : (asr.url ? `${asr.url}${asr.autoScreenshot === false ? " · 不自动截图" : " · 自动截图"}` : "未配置地址")),
           status.lastError ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, status.lastError) : null,
           h("div", { className: "qbw-actions" },
             h(Btn, { disabled: !!busy || !enabled || !!dirty, onClick: testShot, title: dirty ? "先点底部保存，测试截图会使用旧参数" : "使用已保存的截图参数" }, busy === "shot" ? "截图中…" : "测试截图"),
@@ -7946,6 +7962,33 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
           field("截图格式", "jpeg 体积小；png 更清晰但更贵", ["capture", "format"], { kind: "select", options: [["jpeg", "JPEG"], ["png", "PNG"]] }),
           field("JPEG 质量", "默认 82；只在 jpeg 下有效", ["capture", "quality"], { kind: "number", min: 30, max: 95, step: 1 }),
           field("要求游戏在前台", "默认开；后台截图会失败（而不是截到别的窗口）", ["capture", "requireForeground"], { kind: "switch" }),
+          h("div", { className: "qbw-group" }, "语音识别（MOSS ASR）"),
+          field("启用语音识别", "VRChat 侧一句话说完后，把整段音频送给 MOSS；说话人/时间/文本作为上下文，和截图一起进对话", ["asr", "enabled"], { kind: "switch" }),
+          h(Row, { label: "ASR 地址", hint: "MOSS 的转写端点；只填 http://127.0.0.1:8099 会自动补 /v1/audio/transcriptions" },
+            h("input", {
+              className: "qbw-input",
+              value: asr.url || "",
+              placeholder: "http://127.0.0.1:8099/v1/audio/transcriptions",
+              onChange: (e) => setV(["asr", "url"], e.target.value),
+            })),
+          field("ASR 超时（毫秒）", "默认 180000；长音频/慢机器可加大", ["asr", "timeoutMs"], { kind: "number", min: 5000, max: 600000, step: 5000 }),
+          field("收到语音时自动截图", "默认开：语音结束立刻截一张 VRChat 画面，与转写一起交给模型", ["asr", "autoScreenshot"], { kind: "switch" }),
+          h("div", { className: "qbw-actions" },
+            h(Btn, {
+              kind: "qbw-btn2",
+              disabled: busy === "asr" || !!dirty,
+              onClick: testAsr,
+              title: dirty ? "先点底部保存，再测试 ASR" : "只读调用 MOSS /health，不送音频",
+            }, busy === "asr" ? "测试中…" : "测试 ASR 连接")),
+          asrTest ? h("div", {
+            className: asrTest.ok ? "qbw-ok" : "qbw-err",
+            style: { marginTop: "6px", whiteSpace: "pre-wrap" },
+          }, asrTest.ok
+            ? `✓ ${asrTest.model || "MOSS"} · ${asrTest.backend || "?"} · ${asrTest.latencyMs}ms${asrTest.loadSeconds != null ? ` · 模型加载 ${asrTest.loadSeconds}s` : ""}`
+            : `${asrTest.error || "连接失败"}${asrTest.code ? `（${asrTest.code}）` : ""}${asrTest.hint ? `\n下一步：${asrTest.hint}` : ""}`) : null,
+          h("div", { className: "qbw-hint", style: { marginTop: "6px" } },
+            "VRChat 侧在 VAD 判定一句话结束后，把整段音频 POST 到 /dsh-surfcore/vrchat-api/asr（令牌见 host.json）；支持 audio/wav，或 16k 单声道 PCM 加 ?sampleRate=16000&channels=1。",
+            "识别结果会带 S01/S02 临时说话人、时间段和文本；prompt 里已提醒模型“ASR 可能有错、编号不代表真实身份”。"),
           h("div", { className: "qbw-group" }, "说话与隐私"),
           field("单条回复上限（字）", "默认 180；会念出来的场景要短", ["replyMaxChars"], { kind: "number", min: 20, max: 600, step: 10 }),
           field("主人私聊提示", "主人在 VRChat 时，QQ 主人私聊提示词带一句场景说明；群聊永远不加", ["noticeInPrivateChat"], { kind: "switch" }),

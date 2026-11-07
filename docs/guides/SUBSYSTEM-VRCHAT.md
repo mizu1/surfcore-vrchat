@@ -11,8 +11,9 @@
 | **新进程 → 新对话** | 启动 VRChat（或插件重启后检测到已开着的进程） | 新建一条 DSH 会话 `vrchat-<角色>-<PID>-<时间>`，preset = `vrchat`；旧会话只取消在途回合，不删除 |
 | **AI 自己看** | 模型调用 `mcp__vrchat__vrchat_observe` | 截 VRChat 客户区（1280 宽 JPEG）→ 以图像块返回模型 |
 | **用户按 P 给 AI 看** | VRChat 在前台时按 `P` | 截图 + “主人按了 P”提示 → 送进当前 VRChat 会话（图文一轮）；P 被系统热键截获，不会同时触发 VRChat 自己的按键 |
+| **听到语音** | VRChat 侧一句话结束，POST `/vrchat-api/asr` | 调 MOSS 得到“谁、什么时间、说了什么”→ 作为上下文 + 同时截一张游戏画面 → 送进会话 |
 | **每轮知道自己在 VRChat** | 每一轮提示词 | 注入【VRChat 现场】：PID/窗口/前台、能看什么、看不到什么、这一轮为什么被叫醒 |
-| **外部注入器** | 本地令牌接口 | `/attach` `/say` `/observe` `/hotkey` `/events` `/status` |
+| **外部注入器** | 本地令牌接口 | `/attach` `/say` `/asr` `/observe` `/hotkey` `/events` `/status` |
 
 ## 2. 安装 / 生效
 
@@ -62,7 +63,13 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
       "quality": 82,
       "timeoutMs": 25000
     },
-    "hotkey": { "enabled": true, "key": "P", "minGapMs": 1500 }
+    "hotkey": { "enabled": true, "key": "P", "minGapMs": 1500 },
+    "asr": {
+      "enabled": true,
+      "url": "http://127.0.0.1:8099/v1/audio/transcriptions",
+      "timeoutMs": 180000,
+      "autoScreenshot": true
+    }
   }
 }
 ```
@@ -77,10 +84,67 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | `capture.requireForeground` | 默认 `true`：只截前台游戏窗口，避免截到别的程序 |
 | `hotkey.key` | 单字符（A-Z/0-9）；默认 `P` |
 | `hotkey.minGapMs` | 连按/按住的节流窗口 |
+| `asr.url` | MOSS 转写端点；只填 `http://127.0.0.1:8099` 会自动补 `/v1/audio/transcriptions` |
+| `asr.autoScreenshot` | 收到语音结束时是否自动截一张游戏画面一起给模型（默认开） |
+| `asr.timeoutMs` | 单次转写超时，默认 180000；长音频/慢机器可加大 |
 
 > ⚠️ **P 是“截获”而不是“旁听”**：监视器只在 VRChat 位于前台时用 Windows `RegisterHotKey` 注册 P，
 > 所以按 P 不会同时打开 VRChat 的表情菜单/其它 P 键功能；离开游戏立刻注销，其它程序里打 P 正常。
 > 代价：VRChat 前台时不能往它的文本框里打字母 P。要保留打字就改 `hotkey.key`（例如 `F9`）。
+
+### 4.1 语音识别（MOSS-Transcribe-Diarize）
+
+MOSS 服务（[部署方案](https://github.com/mizu1/MOSS-Transcribe-Diarize---GGUF---CUDA-deployment-plan)）已经在跑时：
+
+```
+VRChat 侧 VAD 判定一句话结束
+  → POST /dsh-surfcore/vrchat-api/asr  （原始音频字节 + 令牌）
+  → surfcore 调 ASR 的 /v1/audio/transcriptions
+  → {text, segments:[{start,end,speaker,text}], speakers, ...}
+  → 格式化成【VRChat 语音】上下文
+  → 同时截一张 VRChat 画面
+  → 作为一轮 prompt 送进当前 VRChat 会话
+```
+
+**上游格式**（MOSS 部署层）：
+
+```bash
+curl -X POST http://127.0.0.1:8099/v1/audio/transcriptions \
+  -H "Content-Type: audio/wav" \
+  --data-binary @audio.wav
+```
+
+```json
+{
+  "text": "各位好，今天的会议主要讨论第三季度的产品路线图。技术团队这边有个风险…",
+  "segments": [
+    {"start": 0.16, "end": 4.64, "speaker": "S01", "text": "各位好，今天的会议主要讨论第三季度的产品路线图。"},
+    {"start": 5.78, "end": 9.88, "speaker": "S02", "text": "技术团队这边有个风险，核心模块的重构还没完成。"}
+  ],
+  "speakers": ["S01", "S02"],
+  "duration": 12.0,
+  "elapsed": 1.592,
+  "rtf": 0.133
+}
+```
+
+**给 VRChat 侧调用的接收口**：
+
+```bash
+TOKEN=$(python -c "import json,os;print(json.load(open(os.path.expanduser('~/.dsh/surfcore/vrchat/host.json')))['token'])")
+BASE=$(python -c "import json,os;print(json.load(open(os.path.expanduser('~/.dsh/surfcore/vrchat/host.json')))['baseUrl'])")
+curl -X POST "$BASE/dsh-surfcore/vrchat-api/asr?sampleRate=16000&channels=1&speaker=主人&isTarget=1&confidence=0.91" \
+  -H "x-vrchat-token: $TOKEN" \
+  -H "Content-Type: audio/wav" \
+  --data-binary @sentence.wav
+```
+
+- 支持 `audio/wav` / `audio/mpeg` / `audio/flac` / `audio/ogg`；`application/octet-stream` 或 `audio/pcm` + `sampleRate`/`channels` 会自动包 WAV（PCM16LE）。
+- 可选查询参数：`speaker`（声纹名）、`isTarget=1`（是否主人）、`confidence`（声纹相似度）。
+- 返回 `{ok, sessionId, transcription:{text,segments,speakers}, latencyMs, shot, shotError}`。
+- `S01/S02` 只在本次音频内有效；prompt 里明确提醒模型“ASR 可能有错、编号不代表真实身份”。
+- ASR 失败/超时会返回 `code+hint`，同时给模型一轮“没听清”的上下文（不编造）。
+- 设置页 **VRChat → 语音识别** 可以填地址、测试 `/health`、开关自动截图。
 
 ## 5. 本地接口（给仓库外的 VRChat 注入器）
 
@@ -108,6 +172,7 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | GET | `/events?since=N&wait=ms` | 增量取 AI 回复（默认立即返回；`wait` 最长 30s 长轮询） |
 | POST | `/attach` | `{pid, force?}`：附着进程（不同 PID = 开新对话；`force` = 同 PID 也重开） |
 | POST | `/say` | `{text}`：把一段话送进 VRChat 会话（接 ASR 时用） |
+| POST | `/asr` | 原始音频字节（`audio/wav` / PCM）；`?sampleRate=&channels=&speaker=&isTarget=&confidence=`：转写 + 截图 + 送进会话 |
 | POST | `/observe` | `{target?, requireForeground?}`：截图 base64（MCP 也用这条） |
 | POST | `/hotkey` | `{key?}`：等价于用户按 P |
 | POST | `/reload` | 重读 `vrchat` 配置段（不重启监视器） |

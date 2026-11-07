@@ -24,7 +24,10 @@ import {
   isPathInside,
   shouldAcceptHotkey,
   summarizeVrchatStatus,
+  normalizeAsrUrl,
+  asrHealthUrl,
 } from '../src/vrchat-scene.js';
+import { normalizeAsrResult, buildAsrContextBlock, pcm16ToWav } from '../src/vrchat-asr.js';
 import { createVrchatApiService } from '../plugins/surfcore/lib/vrchat-api.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -41,6 +44,7 @@ console.log('## 1. 配置收敛');
   ok(defaults.enabled === true && defaults.preset === 'vrchat', '空配置 → 默认开启，preset=vrchat');
   ok(defaults.capture.maxWidth === 1280 && defaults.capture.format === 'jpeg', '截图默认 1280 / jpeg');
   ok(defaults.hotkey.key === 'P', '热键默认 P');
+  ok(defaults.asr.enabled === true && defaults.asr.url.endsWith('/v1/audio/transcriptions'), 'ASR 默认开启并指向 MOSS 转写端点');
   const dirty = normalizeVrchatConfig({
     enabled: 'yes',
     preset: '  custom  ',
@@ -137,6 +141,47 @@ console.log('## 6. 回复抽取 / 路径 / 热键节流');
   ok(shouldAcceptHotkey(1000, 2600, 1500) === true, '超过窗口 → 接受');
 }
 
+console.log('## 6.5 ASR 结果收敛 / 上下文 / WAV 封装');
+{
+  const payload = {
+    text: '各位好，讨论路线图。技术团队有风险。',
+    segments: [
+      { start: 0.16, end: 4.64, speaker: 'S01', text: '各位好，讨论路线图。' },
+      { start: 5.78, end: 9.88, speaker: 'S02', text: '技术团队有风险。' },
+    ],
+    speakers: ['S01', 'S02'],
+    duration: 12,
+  };
+  const r = normalizeAsrResult(payload);
+  ok(r.segments.length === 2 && r.speakers.join(',') === 'S01,S02', '按 MOSS 响应保留 segments/speakers');
+  ok(r.text.startsWith('各位好') && r.duration === 12, '保留整段 text 与 duration');
+  const block = buildAsrContextBlock(r, { speaker: '主人', isTarget: true, confidence: 0.93 });
+  for (const needle of ['【VRChat 语音', 'S01', 'S02', '0.2–4.6s', '识别', '临时', '主人', '0.93']) {
+    ok(block.includes(needle), `上下文包含「${needle}」`);
+  }
+  ok(!block.includes('undefined'), '上下文没有 undefined');
+  const noSeg = normalizeAsrResult({ text: '只有文本', duration: 3 });
+  ok(noSeg.segments.length === 0 && buildAsrContextBlock(noSeg).includes('整段：只有文本'), '无 segments 时用整段文本');
+  const bad = normalizeAsrResult({ segments: [null, { text: '' }, { start: 'x', end: 'y', speaker: 1, text: '坏字段也能用' }], text: '' });
+  ok(bad.segments.length === 1 && bad.segments[0].text === '坏字段也能用' && bad.segments[0].start === 0, '坏字段被收敛');
+  const capped = normalizeAsrResult({
+    segments: Array.from({ length: 300 }, (_, i) => ({ start: i, end: i + 1, speaker: 'S01', text: 'x' })),
+    text: 'x'.repeat(9000),
+  });
+  ok(capped.segments.length === 200 && capped.truncated === true && capped.text.length <= 6000, '超长结果有上限并标记截断');
+
+  const pcm = Buffer.alloc(320);
+  const wav = pcm16ToWav(pcm, { sampleRate: 16000, channels: 1 });
+  ok(wav.toString('ascii', 0, 4) === 'RIFF' && wav.toString('ascii', 8, 12) === 'WAVE', 'PCM 包成 WAV');
+  ok(wav.length === 44 + pcm.length && wav.readUInt32LE(24) === 16000 && wav.readUInt16LE(22) === 1 && wav.readUInt16LE(34) === 16, 'WAV 头采样率/声道/位深正确');
+  ok(pcm16ToWav(wav) === wav, '已是 WAV 不二次包头');
+
+  ok(normalizeAsrUrl('http://127.0.0.1:8099') === 'http://127.0.0.1:8099/v1/audio/transcriptions', '只填 base 自动补端点');
+  ok(normalizeAsrUrl('http://host:9000/custom/asr') === 'http://host:9000/custom/asr', '完整端点原样保留');
+  ok(normalizeAsrUrl('not a url', 'http://fallback/x') === 'http://fallback/x', '坏地址回落默认');
+  ok(asrHealthUrl('http://127.0.0.1:8099/v1/audio/transcriptions') === 'http://127.0.0.1:8099/health', 'health 由 origin 推出');
+}
+
 console.log('## 7. 状态摘要');
 {
   const status = summarizeVrchatStatus({
@@ -198,16 +243,21 @@ console.log('## 8.5 设置页 VRChat 标签');
   ok(client.includes('function VrchatTab'), '设置页有独立的 VrchatTab');
   ok(client.includes('["vrchat", "VRChat"]'), '标签栏注册了 VRChat');
   ok(client.includes('h(VrchatTab, { toast: notify'), '主组件渲染 VrchatTab，并传 notify 函数（不是字符串）');
-  for (const route of ['/vrchat/status', '/vrchat/observe', '/vrchat/attach', '/vrchat/restart-watcher', '/vrchat/open-shots']) {
+  for (const route of ['/vrchat/status', '/vrchat/observe', '/vrchat/attach', '/vrchat/restart-watcher', '/vrchat/open-shots', '/vrchat/asr-test']) {
     ok(client.includes(route), `前端调用 ${route}`);
   }
   const index = fs.readFileSync(path.join(ROOT, 'plugins', 'surfcore', 'lib', 'index.js'), 'utf8');
   ok(index.includes('function handleVrchat'), '宿主有 handleVrchat');
   ok(index.includes('${API_PREFIX}/vrchat'), '宿主注册 /api/vrchat 路由');
   ok(index.includes("suffix === '/observe'") && index.includes("suffix === '/restart-watcher'") && index.includes("suffix === '/open-shots'"), '截图/重启监视器/打开截图目录接口存在');
+  ok(index.includes("suffix === '/asr-test'"), '设置页有 ASR 连接测试接口（只读 /health）');
+  const external = fs.readFileSync(path.join(ROOT, 'plugins', 'surfcore', 'lib', 'vrchat-api.js'), 'utf8');
+  ok(external.includes("suffix === '/asr'") && external.includes('readBinaryBody'), '外部令牌口有 /asr 二进制音频接收');
+  ok(external.includes('handleAudio'), '外部 /asr 调用服务的 handleAudio');
 }
 
-console.log('## 9. 桥接接线（静态）与 PowerShell 脚本');{
+console.log('## 9. 桥接接线（静态）与 PowerShell 脚本');
+{
   const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
   ok(bridge.includes('buildVrchatCrossPlatformNotice'), '桥接引用场景提示实现');
   ok(bridge.includes('withVrchatContext'), '桥接有 VRChat 上下文函数');
@@ -246,6 +296,7 @@ console.log('## 10. 本地接口：令牌 / 同源 / 路由');
     say: async (text) => (text ? { ok: true, text } : { ok: false, code: 'vrchat.empty-text', error: '文本为空', hint: '传一段非空文本' }),
     hotkey: async (key) => ({ ok: true, key }),
     observe: async () => ({ ok: false, code: 'vrchat.not-foreground', error: 'VRChat 不在前台', hint: '先切回游戏' }),
+    handleAudio: async ({ audio, mimeType, meta }) => ({ ok: true, bytes: audio.length, mimeType, meta }),
     reloadConfig: () => ({ enabled: true }),
     waitForEvents: async (since) => ({ events: since < 1 ? [{ id: 1, type: 'reply', text: 'hi' }] : [], cursor: 1 }),
   };
@@ -301,6 +352,18 @@ console.log('## 10. 本地接口：令牌 / 同源 / 路由');
   ok(emptySay.res.statusCode === 400 && emptySay.data?.code === 'vrchat.empty-text' && emptySay.data?.hint, '空文本 → 400 + code + hint');
   const observed = await call({ method: 'POST', headers: jsonPost(), pathname: '/observe', body: '{}' });
   ok(observed.res.statusCode === 200 && observed.data?.ok === false && observed.data?.code === 'vrchat.not-foreground', '/observe 失败保留 code（给 MCP 转成可行动文案）');
+  const audioBytes = Buffer.from('RIFFxxxxWAVE');
+  const audioCall = await call({
+    method: 'POST',
+    headers: { ...loopback, 'content-type': 'audio/wav' },
+    pathname: '/asr',
+    query: '?sampleRate=16000&channels=1&speaker=主人&isTarget=1&confidence=0.91',
+    body: audioBytes,
+  });
+  ok(audioCall.res.statusCode === 200 && audioCall.data?.ok === true && audioCall.data?.bytes === audioBytes.length, '/asr 接收原始音频并透传字节');
+  ok(audioCall.data?.mimeType === 'audio/wav' && audioCall.data?.meta?.isTarget === true && audioCall.data?.meta?.speaker === '主人', '/asr 解析音频类型与说话人参数');
+  const badMime = await call({ method: 'POST', headers: { ...loopback, 'content-type': 'text/plain' }, pathname: '/asr', body: 'not audio' });
+  ok(badMime.res.statusCode === 415 && badMime.data?.code === 'vrchat.asr-mime', '非音频类型 → 415 + code');
   const events = await call({ headers: loopback, pathname: '/events', query: '?since=0' });
   ok(events.res.statusCode === 200 && events.data?.events?.[0]?.id === 1, '/events 返回增量');
   const unknown = await call({ headers: loopback, pathname: '/nope' });

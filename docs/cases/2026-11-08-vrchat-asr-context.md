@@ -1,0 +1,106 @@
+# VRChat 语音识别接上下文（MOSS-Transcribe-Diarize）
+
+日期：2026-11-08
+范围：**语音 → 文本 → 上下文 + 截图**；不做 TTS 回播、不做 OSC。
+
+## 现象 / 目标
+
+用户已按 [MOSS-Transcribe-Diarize GGUF + CUDA 部署方案](https://github.com/mizu1/MOSS-Transcribe-Diarize---GGUF---CUDA-deployment-plan)
+把 ASR 服务跑起来（`POST /v1/audio/transcriptions`，返回 `text + segments[{start,end,speaker,text}]`）。
+要求：
+
+1. 设置页留一个「语音识别 API 地址」；
+2. VRChat 侧一句话接收结束后，把音频发过来；
+3. 识别结果（几个人、谁在什么时间说了什么）作为上下文交给 LLM；
+4. 同时截一张 VRChat 画面，一起发给 LLM。
+
+## 链路
+
+```
+VRChat 侧 VAD「一句话结束」+ 该段音频
+  → POST /dsh-surfcore/vrchat-api/asr?sampleRate=&channels=&speaker=&isTarget=&confidence=
+       Header: x-vrchat-token（host.json）
+       Body:  audio/wav 或 PCM16LE
+  → plugins/surfcore/lib/vrchat-api.js（二进制 body → handleAudio）
+  → plugins/surfcore/lib/vrchat.js
+       ├─ capture()（与转写并行，先按快门）
+       ├─ transcribeAudio() → POST 设置页里的 ASR 地址
+       ├─ src/vrchat-asr.js：normalizeAsrResult / buildAsrContextBlock / pcm16ToWav
+       └─ sendPromptNow({ reason:'voice', text: 上下文, image: 截图 })
+  → DSH 会话里出现一轮：语音上下文 + 图片
+```
+
+## 机制 / 关键取舍
+
+### 1. 音频格式
+
+- MOSS raw 模式只吃音频文件；VRChat 侧常见 **16k 单声道 PCM16LE**，没有 WAV 头。
+- 收到 PCM（`audio/pcm` / `application/octet-stream` / 错误标成 wav）时，用 44 字节 WAV 头包一层；
+  已经是 RIFF/WAVE 的原样转发。MP3/FLAC/OGG 直接按原 content-type 转发。
+- 大小上限 32MB（`AUDIO_BODY_LIMIT`）；超了返回 `vrchat.asr-too-large` + hint。
+
+### 2. 上下文格式
+
+```
+【VRChat 语音｜刚刚听到的一段对话】
+- 这是语音识别（MOSS-Transcribe-Diarize）结果，可能有错字/漏字/断句错误；不要把它当成绝对准确的原话，也不要逐字复述。
+- S01 / S02 只是本次音频里的临时说话人编号，不代表真实身份；不要凭编号推断是谁。
+- 这次识别到的是主人（声纹匹配，声纹相似度 0.91）。
+- 说话人 S01（0.2–4.6s）：各位好，今天的会议主要讨论路线图。
+- 说话人 S02（5.8–9.9s）：技术团队这边有个风险。
+```
+
+为什么强调“ASR 可能有错 / 编号临时”：MOSS 的说话人标签只在单次请求内有效，不做跨段身份；
+识别错字会让模型把错话当事实。把边界写进 prompt，比事后纠正便宜。
+
+### 3. 截图时机
+
+`handleAudio` 收到音频后**立刻**启动 `capture()`，同时调 ASR；ASR 通常 1~8 秒，等它回来再截图
+画面已经变了。截图失败不阻断转写：上下文里写“这次没截到（code），不要编造画面”，模型可以再调
+`vrchat_observe`。
+
+### 4. 失败可见
+
+| 失败 | 调用方看到 | 模型看到 |
+| --- | --- | --- |
+| ASR 连不上/超时/500 | `{ok:false, code, error, hint}` | 一轮“语音识别失败，不要编造；先说没听清”的 prompt |
+| 音频为空/太大/类型不支持 | 400/413/415 + code | 不投递 |
+| VRChat 没运行 | `vrchat.not-running` | 不投递 |
+| 截图失败 | `shotError`（ASR 仍 ok） | 上下文里注明没画面 |
+
+### 5. 配置与设置页
+
+`unified.vrchat.asr`：
+
+```json
+{ "enabled": true, "url": "http://127.0.0.1:8099/v1/audio/transcriptions", "timeoutMs": 180000, "autoScreenshot": true }
+```
+
+- 只填 `http://127.0.0.1:8099` 会自动补 `/v1/audio/transcriptions`；非法地址回落默认。
+- 设置页「VRChat → 语音识别（MOSS ASR）」：地址、超时、自动截图、**测试 ASR 连接**（只读 `/health`，
+  显示 model/backend/延迟）。改完保存即热生效（5 秒内/下一次请求），不需要重启 DSH。
+
+### 6. 爆炸半径
+
+- 每句话一次 ASR HTTP 请求（本机回环）+ 一次截图（~0.5s）+ 一轮模型调用；ASR 服务本身串行，
+  并发会排队（MOSS 单 CUDA context）。
+- 新增 `src/vrchat-asr.js` 纯逻辑；不改 QQ/B站/桌宠。
+- 音频只在内存里转发，**不落盘**；截图仍只保留最近 200 张。
+
+## 验证
+
+```text
+node scripts/test-vrchat.mjs       # 配置/地址归一化/结果收敛/上下文/WAV 头
+node scripts/test-vrchat-asr.mjs   # 假 MOSS：WAV、PCM→WAV、失败、关闭；断言 prompt 内容
+npm run test:audit                 # 全绿
+```
+
+真机：设置页点「测试 ASR 连接」→ 应显示 model/backend/延迟；VRChat 说一句话 → DSH 会话里应出现
+【VRChat 语音】+ 一张截图。
+
+## 回滚 / 残余
+
+- 关 ASR：设置页关「启用语音识别」或 `vrchat.asr.enabled=false`，不重启 DSH 也生效（下一次请求）。
+- 删截图/不自动截图：`vrchat.asr.autoScreenshot=false`。
+- 残余：没有把说话人标签跨句合并（MOSS 本身不保证）；没有把 ASR 文本写回 VRChat chatbox/TTS；
+  极短/静音音频可能触发 MOSS 的重复生成（上游已知限制），本程序只按返回文本使用，不做静音过滤。

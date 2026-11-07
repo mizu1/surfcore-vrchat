@@ -210,6 +210,8 @@ const tests = [
   // VRChat 服务端行为（假 ctx）：新进程 → 新会话（preset/workspace）→ 首轮人格+现场 →
   // say/回复 outbox → 新 PID 换会话 → 缺 preset fail-closed。不启 PowerShell、不碰真实 ~/.dsh。
   'test-vrchat-service.mjs',
+  // VRChat ASR：假 MOSS 服务 + 真 handleAudio（WAV/PCM/失败/关闭），断言上下文与 prompt。
+  'test-vrchat-asr.mjs',
   // VRChat MCP 行为：spawn 真实 stdio server + 本机假插件，断言 image 块、code/hint 透传、status。
   'test-vrchat-mcp.mjs',
   // 插件 → 核心模块的引用一致性（PITFALLS #68）：`?rev=` 必须三处一致、不许裸引用，

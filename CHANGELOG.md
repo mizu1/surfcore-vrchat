@@ -14,10 +14,13 @@
 - 配置新增 `vrchat` 段（默认开启；`enabled=false` 可完全关闭）。
 - 设置页新增独立「VRChat」标签：运行状态（PID/前台/会话/监视器/热键/最近错误）、测试截图预览、
   开新对话、重启监视器、打开截图目录，以及接入/热键/截图/隐私参数。人设与规则仍在 `vrchat` preset 里。
+- 新增 VRChat 语音识别（MOSS-Transcribe-Diarize）：设置页填 ASR 地址；VRChat 侧一句话结束后
+  POST 音频到 `/dsh-surfcore/vrchat-api/asr`，转写结果（说话人/时间/文本）作为上下文，
+  并同时截一张游戏画面一起送进会话；支持 WAV / MP3 / FLAC / OGG 与 16k PCM（自动包 WAV）。
 
 ### 未做
 
-- 语音输入（ASR）、chatbox/OSC 播报、世界名解析、真实 VRChat 端到端验收。
+- chatbox/OSC 播报、世界名解析、真实 VRChat 端到端验收。
 
 ## [0.8.9] - 2026-11-07
 

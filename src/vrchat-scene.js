@@ -40,6 +40,15 @@ export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
     // 按住 P 时 Windows 会持续回报按下；只认第一次，且 1.5 秒内不重复触发。
     minGapMs: 1500,
   }),
+  // 语音识别（MOSS-Transcribe-Diarize 的常驻 HTTP 服务）。
+  // url 是**完整转写端点**；只填 base 时自动补 /v1/audio/transcriptions。
+  asr: Object.freeze({
+    enabled: true,
+    url: 'http://127.0.0.1:8099/v1/audio/transcriptions',
+    timeoutMs: 180000,
+    // 收到语音结束时，顺手截一张 VRChat 画面一起交给模型。
+    autoScreenshot: true,
+  }),
 });
 
 function isPlainObject(value) {
@@ -61,11 +70,41 @@ function strIn(value, fallback, allowed) {
   return allowed.includes(text) ? text : fallback;
 }
 
+/**
+ * ASR 地址收敛：填 base（http://127.0.0.1:8099）时自动补 MOSS 的转写端点；
+ * 填完整端点则原样保留。非法值回落默认，避免把坏地址写进配置后整段保存失败。
+ */
+export function normalizeAsrUrl(value, fallback = DEFAULT_VRCHAT_CONFIG.asr.url) {
+  const raw = value === undefined ? String(fallback ?? '') : String(value ?? '').trim();
+  if (!raw) return '';
+  const withScheme = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return fallback;
+    let pathname = parsed.pathname.replace(/\/+$/, '');
+    if (!pathname || pathname === '/') pathname = '/v1/audio/transcriptions';
+    return `${parsed.origin}${pathname}${parsed.search}`;
+  } catch {
+    return fallback;
+  }
+}
+
+/** 从完整转写 URL 推出 MOSS 的 /health 地址（只认 origin）。 */
+export function asrHealthUrl(transcriptionsUrl) {
+  try {
+    const parsed = new URL(String(transcriptionsUrl ?? ''));
+    return `${parsed.origin}/health`;
+  } catch {
+    return '';
+  }
+}
+
 /** 配置收敛：任何脏值都只影响自己那一项，不会让整个功能起不来。 */
 export function normalizeVrchatConfig(raw = {}) {
   const source = isPlainObject(raw) ? raw : {};
   const capture = isPlainObject(source.capture) ? source.capture : {};
   const hotkey = isPlainObject(source.hotkey) ? source.hotkey : {};
+  const asr = isPlainObject(source.asr) ? source.asr : {};
   const key = String(hotkey.key ?? DEFAULT_VRCHAT_CONFIG.hotkey.key).trim().toUpperCase();
   return {
     enabled: boolOr(source.enabled, DEFAULT_VRCHAT_CONFIG.enabled),
@@ -88,6 +127,12 @@ export function normalizeVrchatConfig(raw = {}) {
       // 只支持单个字母/数字：监视脚本把字符直接转成虚拟键码，别在这里放开功能键。
       key: /^[A-Z0-9]$/.test(key) ? key : DEFAULT_VRCHAT_CONFIG.hotkey.key,
       minGapMs: intIn(hotkey.minGapMs, DEFAULT_VRCHAT_CONFIG.hotkey.minGapMs, 300, 10000),
+    },
+    asr: {
+      enabled: boolOr(asr.enabled, DEFAULT_VRCHAT_CONFIG.asr.enabled),
+      url: normalizeAsrUrl(asr.url, DEFAULT_VRCHAT_CONFIG.asr.url),
+      timeoutMs: intIn(asr.timeoutMs, DEFAULT_VRCHAT_CONFIG.asr.timeoutMs, 5000, 600000),
+      autoScreenshot: boolOr(asr.autoScreenshot, DEFAULT_VRCHAT_CONFIG.asr.autoScreenshot),
     },
   };
 }
@@ -235,6 +280,7 @@ export const VRCHAT_REASON_TEXT = Object.freeze({
   'process-start': '你刚刚进入这个 VRChat 世界（游戏进程是新启动的）。如果游戏在前台，先看一眼周围再自然地说一句；不在前台就先打招呼，不要假装看到。',
   'service-attach': '你刚刚接入这个正在运行的 VRChat 世界。如果游戏在前台，先看一眼周围再自然地说一句；不在前台就先打招呼，不要假装看到。',
   hotkey: '主人刚在 VRChat 里按下了 {key}，想把眼前的画面给你看。',
+  voice: '主人在 VRChat 里说话，语音识别刚刚完成。',
   'user-text': '主人在 VRChat 里对你说话。',
   'tool-followup': '你刚才看过画面，继续这一轮。',
   'reply-retry': '这一轮没有拿到画面，主人还在等你。',

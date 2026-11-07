@@ -25,6 +25,11 @@ import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import {
+  normalizeAsrResult,
+  buildAsrContextBlock,
+  pcm16ToWav,
+} from '../../../src/vrchat-asr.js';
+import {
   DEFAULT_VRCHAT_CONFIG,
   normalizeVrchatConfig,
   parseVrchatEventLine,
@@ -35,6 +40,7 @@ import {
   isPathInside,
   shouldAcceptHotkey,
   summarizeVrchatStatus,
+  asrHealthUrl,
 } from '../../../src/vrchat-scene.js';
 import { readUnified, writeJsonAtomic } from './store.js';
 import { resolvePersonaFile } from './persona.js';
@@ -899,6 +905,214 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     return { ok: true, image: { mimeType: shot.mimeType, data: shot.base64 }, meta: { width: shot.width, height: shot.height, bytes: shot.bytes, pid: shot.pid, foreground: shot.foreground } };
   }
 
+  // ── 语音识别（MOSS-Transcribe-Diarize）──────────────────────────────────
+  /** 设置页「测试 ASR 连接」：只读 /health，不送音频。 */
+  async function testAsr() {
+    const cfg = maybeReloadConfig();
+    if (!cfg.asr.enabled) {
+      return { ok: false, code: 'vrchat.asr-disabled', error: '语音识别已关闭', hint: '在设置页打开「启用语音识别」并保存' };
+    }
+    if (!cfg.asr.url) {
+      return { ok: false, code: 'vrchat.asr-no-url', error: '还没填 ASR 地址', hint: '填 MOSS 服务地址，例如 http://127.0.0.1:8099' };
+    }
+    const healthUrl = asrHealthUrl(cfg.asr.url);
+    if (!healthUrl) return { ok: false, code: 'vrchat.asr-bad-url', error: `ASR 地址不合法：${cfg.asr.url}`, hint: '地址要带 http:// 或 https://；只填 base 也可以' };
+    const startedAt = Date.now();
+    try {
+      const response = await fetch(healthUrl, {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(5000),
+      });
+      let data = null;
+      try { data = await response.json(); } catch {}
+      if (!response.ok) {
+        return {
+          ok: false,
+          code: 'vrchat.asr-http',
+          error: `ASR 健康检查 HTTP ${response.status}`,
+          hint: '确认 MOSS 服务已启动、端口/路径正确；看 server.py 的窗口日志',
+        };
+      }
+      return {
+        ok: true,
+        url: cfg.asr.url,
+        healthUrl,
+        latencyMs: Date.now() - startedAt,
+        status: String(data?.status ?? ''),
+        model: String(data?.model ?? ''),
+        backend: String(data?.backend ?? ''),
+        loadSeconds: Number.isFinite(Number(data?.load_seconds)) ? Number(data.load_seconds) : null,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        code: 'vrchat.asr-unreachable',
+        error: String(error?.message ?? error).slice(0, 200),
+        hint: `先启动 MOSS：python server.py --port 8099；再确认地址 ${cfg.asr.url}`,
+      };
+    }
+  }
+
+  /**
+   * 把一段音频送到 MOSS。
+   * 支持 WAV/MP3/FLAC/OGG 原样转发；PCM16LE（VRChat 侧常见）自动包 WAV。
+   * @returns {Promise<{ok:true, result:object, latencyMs:number, contentType:string, bytes:number}>}
+   */
+  async function transcribeAudio({ audio, mimeType = 'audio/wav', meta = {} } = {}) {
+    const cfg = maybeReloadConfig();
+    if (!cfg.asr.enabled) throw codedError('vrchat.asr-disabled', '语音识别已关闭', '在设置页打开「启用语音识别」');
+    if (!cfg.asr.url) throw codedError('vrchat.asr-no-url', '还没配置 ASR 地址', '设置页 VRChat → 语音识别 → 填 MOSS 地址');
+    const input = Buffer.isBuffer(audio) ? audio : Buffer.from(audio ?? []);
+    if (!input.length) throw codedError('vrchat.asr-empty', '收到空音频', '检查 VRChat 侧是否真的传了音频字节');
+
+    let body = input;
+    let type = String(mimeType || 'audio/wav').split(';')[0].trim().toLowerCase() || 'audio/wav';
+    const looksWav = input.length >= 12
+      && input.toString('ascii', 0, 4) === 'RIFF'
+      && input.toString('ascii', 8, 12) === 'WAVE';
+    if (looksWav) {
+      type = 'audio/wav';
+    } else if (['', 'audio/wav', 'audio/pcm', 'audio/raw', 'application/octet-stream'].includes(type)) {
+      body = pcm16ToWav(input, {
+        sampleRate: Number(meta.sampleRate) || 16000,
+        channels: Number(meta.channels) || 1,
+      });
+      type = 'audio/wav';
+    }
+
+    const startedAt = Date.now();
+    let response;
+    try {
+      response = await fetch(cfg.asr.url, {
+        method: 'POST',
+        headers: { 'content-type': type, accept: 'application/json' },
+        body,
+        signal: AbortSignal.timeout(cfg.asr.timeoutMs),
+      });
+    } catch (error) {
+      const timeout = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+      throw codedError(
+        timeout ? 'vrchat.asr-timeout' : 'vrchat.asr-unreachable',
+        timeout ? `ASR 超过 ${Math.round(cfg.asr.timeoutMs / 1000)} 秒没返回` : `连不上 ASR：${String(error?.message ?? error).slice(0, 160)}`,
+        `确认 MOSS 服务在 ${cfg.asr.url} 运行（python server.py --port 8099），并检查网络/防火墙`,
+      );
+    }
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw codedError(
+        'vrchat.asr-http',
+        `ASR HTTP ${response.status}${detail ? `：${detail.slice(0, 200)}` : ''}`,
+        '看 MOSS server.py 的日志：模型是否加载、音频格式是否被支持',
+      );
+    }
+    let data = null;
+    try { data = await response.json(); } catch {
+      throw codedError('vrchat.asr-bad-response', 'ASR 返回不是 JSON', '确认地址指向 /v1/audio/transcriptions，而不是网页首页');
+    }
+    const result = normalizeAsrResult(data);
+    return { ok: true, result, latencyMs: Date.now() - startedAt, contentType: type, bytes: body.length };
+  }
+
+  /**
+   * VRChat 侧“一句话说完”的入口：截图（与转写并行）+ 转写 + 作为上下文送进会话。
+   * @returns {Promise<{ok:boolean, code?:string, error?:string, hint?:string, transcription?:object, shot?:object}>}
+   */
+  async function handleAudio({ audio, mimeType = 'audio/wav', meta = {} } = {}) {
+    maybeReloadConfig();
+    if (!config.enabled) return disabledResult();
+    const snapshot = tracker.snapshot();
+    if (!snapshot.active) {
+      return { ok: false, code: 'vrchat.not-running', error: 'VRChat 没在运行', hint: '启动游戏后再发语音；或先调用 /attach' };
+    }
+    const cfg = maybeReloadConfig();
+    // 截图与转写并行：先按下快门，避免 ASR 跑了 8 秒后画面已经变了。
+    const shotPromise = cfg.asr.autoScreenshot
+      ? capture({ target: 'vrchat', requireForeground: true })
+        .then((shot) => ({ ok: true, shot }))
+        .catch((error) => ({ ok: false, error }))
+      : Promise.resolve(null);
+    try {
+      if (!sessionId || sessionPid !== snapshot.pid) await ensureSession(snapshot.pid, 'voice');
+    } catch (error) {
+      return {
+        ok: false,
+        code: String(error?.code || 'vrchat.session-unavailable'),
+        error: String(error?.message ?? error).slice(0, 240),
+        hint: String(error?.hint || '等 DSH 会话就绪后重试'),
+      };
+    }
+
+    let asr;
+    try {
+      asr = await transcribeAudio({ audio, mimeType, meta });
+    } catch (error) {
+      const code = String(error?.code || 'vrchat.asr-failed');
+      const message = String(error?.message ?? error).slice(0, 240);
+      const hint = String(error?.hint || '检查 MOSS 服务与设置页地址');
+      lastError = `${message}${hint ? `｜${hint}` : ''}`;
+      setState({ lastError });
+      pluginLog('[vrchat] 语音识别失败：', lastError);
+      try {
+        await sendPromptNow({
+          reason: 'voice',
+          text: `刚刚收到一段 VRChat 语音，但语音识别失败了（${code}）。不要编造内容；如果主人在等你回应，先说没听清、请再说一遍。`,
+        });
+      } catch {}
+      return { ok: false, code, error: message, hint };
+    }
+
+    let text = buildAsrContextBlock(asr.result, {
+      speaker: meta.speaker,
+      isTarget: meta.isTarget === true,
+      confidence: meta.confidence,
+    });
+    let shot = null;
+    let shotError = null;
+    if (shotPromise) {
+      const captured = await shotPromise;
+      if (captured?.ok) shot = captured.shot;
+      else {
+        shotError = {
+          code: String(captured?.error?.code || 'vrchat.capture-failed'),
+          error: String(captured?.error?.message ?? captured?.error ?? '截图失败').slice(0, 200),
+        };
+      }
+    }
+    if (shot) {
+      text += '\n\n【画面】下面这张图是语音结束时截的 VRChat 画面；结合刚听到的话回应，不要提截图/语音识别工具。';
+    } else if (cfg.asr.autoScreenshot) {
+      text += `\n\n【画面】这次没截到画面（${shotError?.code || 'vrchat.capture-failed'}）；不要编造看到的画面，需要的话调用 vrchat_observe。`;
+    }
+
+    try {
+      const sent = await sendPromptNow({ reason: 'voice', text, image: shot });
+      return {
+        ok: true,
+        sessionId: sent.sessionId,
+        transcription: {
+          text: asr.result.text,
+          segments: asr.result.segments,
+          speakers: asr.result.speakers,
+        },
+        latencyMs: asr.latencyMs,
+        shot: shot ? { width: shot.width, height: shot.height, bytes: shot.bytes } : null,
+        shotError,
+      };
+    } catch (error) {
+      const code = String(error?.code || 'vrchat.prompt-failed');
+      const message = String(error?.message ?? error).slice(0, 240);
+      lastError = `${message}${error?.hint ? `｜${error.hint}` : ''}`;
+      setState({ lastError });
+      return {
+        ok: false,
+        code,
+        error: message,
+        hint: String(error?.hint || '会话可能刚被换掉；重试一次'),
+        transcription: { text: asr.result.text, segments: asr.result.segments, speakers: asr.result.speakers },
+      };
+    }
+  }
+
   function start() {
     if (started || disposed) return status();
     started = true;
@@ -973,6 +1187,9 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     attach,
     say,
     observe,
+    testAsr,
+    transcribeAudio,
+    handleAudio,
     capture,
     hotkey: handleHotkey,
     eventsSince,

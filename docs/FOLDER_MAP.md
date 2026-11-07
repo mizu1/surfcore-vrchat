@@ -49,7 +49,7 @@
 | `test-core-rev-sync.mjs` | 插件 → `src/*.js` 的引用一致性：`?rev=` 三处必须相同、不许裸引用；并把「改了热重载也不生效」的模块清单打出来（PITFALLS #68） | 保留（`npm run test:core-rev-sync`） |
 | `test-privacy-scan.mjs` + `privacy-rules-lib.mjs` | 隐私闸的**判据本身**：编译出的正则必须带 `g`（否则每条规则每文件只查第一个命中），以及噪音过滤的边界（PITFALLS #74） | 保留（`npm run test:privacy-scan` / `privacy-scan:strict`） |
 | `test-voice-packs-default.mjs` | 语音包默认安装源必须是「仓库上级 / `voice/packages/<id>`」，不许硬编码盘符；8765/8767 与启停脚本名不能漂移 | 保留 |
-| `test-vrchat.mjs` / `test-vrchat-service.mjs` / `test-vrchat-mcp.mjs` | **VRChat 接入回归**（2026-11-08）：纯逻辑/接口/preset/setup 静态契约 + 假 ctx 的“新进程→新会话→首轮人格+现场→outbox→换 PID→缺 preset fail-closed” + 真实 MCP stdio 的图片/错误透传；不连 VRChat、不写 `~/.dsh` | 保留（进 `test:audit`） |
+| `test-vrchat.mjs` / `test-vrchat-service.mjs` / `test-vrchat-mcp.mjs` / `test-vrchat-asr.mjs` | **VRChat 接入回归**（2026-11-08）：纯逻辑/接口/preset/setup 静态契约 + 假 ctx 的“新进程→新会话→首轮人格+现场→outbox→换 PID→缺 preset fail-closed” + 真实 MCP stdio 的图片/错误透传 + 假 MOSS 的 WAV/PCM 转写与上下文；不连 VRChat、不写 `~/.dsh` | 保留（进 `test:audit`） |
 | `test-dsh-*.mjs` | **需要活的 DSH**（不在 `test:audit` 里）：`test-dsh-auth.mjs`（鉴权链路）、`test-dsh-inbox-projection.mjs`（会话队列投影解析，离线）、`test-dsh-session-retire.mjs`（退役会话的端到端回归）、`test-dsh-v2-wait.mjs`（preset 工具面） | 保留（改 DSH 契约时必须跑） |
 | `test-audit-*.mjs` | test-audit 的子模块（`test-audit-bridge` / `-protocol` / `-security` / `-setup` 及其 `-helpers`/`-guards`），被上一个直接运行 | 保留 |
 | `test-console-ui.mjs` + `console-ui-*.json` / `console-ui-fixture.mjs` / `fixtures/` | 控制台**离线浏览器回归**与基线（`npm run test:console-ui` / `npm run preview:console`），说明见 [guides/CONSOLE-UI-TESTING.md](guides/CONSOLE-UI-TESTING.md) | 保留（基线只在后端契约真变时才重录） |

@@ -2889,6 +2889,11 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
         }
         return;
       }
+      if (suffix === '/asr-test') {
+        vrchat.reloadConfig();
+        json(res, 200, await vrchat.testAsr());
+        return;
+      }
       if (suffix === '/attach') {
         const result = await vrchat.attach({ force: true });
         json(res, result.ok === false ? 409 : 200, result);

@@ -16,6 +16,28 @@ import { isLoopbackReq, json, readBody, sameOrigin, safeEqual } from './http-gua
 
 const API_PREFIX = '/dsh-surfcore/vrchat-api';
 const BODY_LIMIT = 64 * 1024;
+const AUDIO_BODY_LIMIT = 32 * 1024 * 1024;
+
+/** 音频请求体是二进制，不能走 readBody（它会按 UTF-8 解码）。 */
+function readBinaryBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        const error = new Error(`请求体超过 ${Math.round(limit / 1024 / 1024)}MB`);
+        error.code = 'vrchat.asr-too-large';
+        reject(error);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
 
 /**
  * @param {object} opts
@@ -45,9 +67,12 @@ export function createVrchatApiService({ vrchat, stateDir, pluginLog = () => {} 
   }
 
   async function handle(req, res, url) {
+    const pathname = url.pathname;
+    const suffix = pathname.slice(API_PREFIX.length) || '/';
+    const isAudioRoute = suffix === '/asr';
     if (!isLoopbackReq(req)) { fail(res, 403, 'vrchat.loopback-only', '只接受本机回环访问', '从运行 DSH 的同一台机器访问'); return; }
     if (req.method !== 'GET' && !sameOrigin(req)) { fail(res, 403, 'vrchat.cross-origin', '跨站请求被拒绝', '不要从浏览器页面直接调用'); return; }
-    if (req.method !== 'GET' && !String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) {
+    if (req.method !== 'GET' && !isAudioRoute && !String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) {
       fail(res, 415, 'vrchat.json-required', '写操作必须是 application/json', '请求头加 Content-Type: application/json');
       return;
     }
@@ -55,9 +80,6 @@ export function createVrchatApiService({ vrchat, stateDir, pluginLog = () => {} 
       fail(res, 401, 'vrchat.token-invalid', 'VRChat 接口令牌无效或还没生成', '读 ~/.dsh/surfcore/vrchat/host.json 里的 token；重启 DSH 会重新生成');
       return;
     }
-
-    const pathname = url.pathname;
-    const suffix = pathname.slice(API_PREFIX.length) || '/';
 
     if (req.method === 'GET' && suffix === '/health') {
       json(res, 200, { ok: true, name: 'surfcore-vrchat', api: API_PREFIX, serverTime: Date.now() });
@@ -74,6 +96,47 @@ export function createVrchatApiService({ vrchat, stateDir, pluginLog = () => {} 
       const wait = Number(url.searchParams.get('wait')) || 0;
       const result = await vrchat.waitForEvents(since, wait);
       json(res, 200, { ok: true, events: result.events, cursor: result.cursor, serverTime: Date.now() });
+      return;
+    }
+
+    // VRChat 侧 VAD 判定一句话结束后，把整段音频 POST 到这里。
+    // body 是原始音频字节；?sampleRate/&channels 只在 PCM 时需要。
+    if (req.method === 'POST' && suffix === '/asr') {
+      const mime = String(req.headers['content-type'] || 'audio/wav').split(';')[0].trim().toLowerCase() || 'audio/wav';
+      if (!/^(audio\/|application\/octet-stream)/.test(mime)) {
+        fail(res, 415, 'vrchat.asr-mime', `不支持的音频类型：${mime}`, '用 audio/wav（或 audio/mpeg / audio/flac / application/octet-stream + sampleRate）');
+        return;
+      }
+      let audio;
+      try {
+        audio = await readBinaryBody(req, AUDIO_BODY_LIMIT);
+      } catch (error) {
+        const tooLarge = String(error?.code || '') === 'vrchat.asr-too-large';
+        fail(res, tooLarge ? 413 : 400, tooLarge ? 'vrchat.asr-too-large' : 'vrchat.asr-body', String(error?.message ?? error), tooLarge ? '把音频截短（单段最长 90 分钟，实际按一句话切）' : '重新发送音频字节');
+        return;
+      }
+      if (!audio.length) {
+        fail(res, 400, 'vrchat.asr-empty', '收到空音频', '检查 VRChat 侧是否真的传了音频字节');
+        return;
+      }
+      const numberParam = (name, fallback) => {
+        const n = Number(url.searchParams.get(name));
+        return Number.isFinite(n) && n > 0 ? n : fallback;
+      };
+      const confidenceRaw = Number(url.searchParams.get('confidence'));
+      const meta = {
+        sampleRate: numberParam('sampleRate', 16000),
+        channels: numberParam('channels', 1),
+        speaker: String(url.searchParams.get('speaker') || '').slice(0, 40),
+        isTarget: ['1', 'true', 'yes'].includes(String(url.searchParams.get('isTarget') || '').toLowerCase()),
+        confidence: Number.isFinite(confidenceRaw) ? confidenceRaw : null,
+      };
+      try {
+        const result = await vrchat.handleAudio({ audio, mimeType: mime, meta });
+        json(res, 200, result);
+      } catch (error) {
+        fail(res, 500, String(error?.code || 'vrchat.asr-failed'), String(error?.message ?? error).slice(0, 300), String(error?.hint || '看 plugin.log 的 [vrchat] 日志'));
+      }
       return;
     }
 

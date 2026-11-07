@@ -33,17 +33,21 @@
 - 桥接：`src/bridge.js` 只在**主人私聊**注入“主人在 VRChat”提示（群聊不注入）。
 - 设置页：新增独立「VRChat」标签（`VrchatTab`，排在桌宠后）：运行状态、测试截图预览、开新对话、
   重启监视器、打开截图目录、接入/热键/截图/隐私参数；宿主新增 `/dsh-surfcore/api/vrchat/*`。
-- 文档：`docs/cases/2026-11-08-vrchat-vision-step1.md`、`docs/guides/SUBSYSTEM-VRCHAT.md`；
-  README/CHANGELOG/ROADMAP/HANDOFF/FOLDER_MAP/索引同步。
+- 语音识别：`src/vrchat-asr.js`（结果收敛/上下文/WAV 封装）；`vrchat.asr` 配置；
+  `/dsh-surfcore/vrchat-api/asr` 接收原始音频 → 调 MOSS `/v1/audio/transcriptions`
+  → 说话人/时间/文本作为上下文 + 并行截图 → 送会话；设置页 ASR 地址与 `/health` 测试。
+- 文档：`docs/cases/2026-11-08-vrchat-vision-step1.md`、`docs/cases/2026-11-08-vrchat-asr-context.md`、
+  `docs/guides/SUBSYSTEM-VRCHAT.md`；README/CHANGELOG/ROADMAP/HANDOFF/FOLDER_MAP/索引同步。
 
 **测过什么、结果**：
 ```text
 node scripts/test-vrchat.mjs           # 纯逻辑/接口/preset/setup 静态契约，全绿
 node scripts/test-vrchat-service.mjs   # 假 ctx：新进程→新会话→首轮人格/现场→outbox→换 PID→缺 preset fail-closed，全绿
 node scripts/test-vrchat-mcp.mjs       # 真 stdio MCP + 假插件：image 块 / code+hint / status，全绿
+node scripts/test-vrchat-asr.mjs       # 假 MOSS：WAV/PCM→上下文+prompt、失败提示、关闭，全绿
 node scripts/test-agent-preset-patches.mjs  # 3 个 preset + 守卫裸说明符，全绿
 node scripts/test-audit-setup.mjs      # 第 4 个 MCP 幂等/回滚，PASS
-npm run test:audit                     # 156/156 scripts passed（exit 0）
+npm run test:audit                     # 157/157 scripts passed（exit 0）
 powershell .../vrchat-capture.ps1 -Target screen  # 1920×1080 → 1280×720 ~100KB JPEG，ok:true
 ```
 注：`test-setup-dsh-idempotent.mjs` 在本机因 PATH 里没有 `dsh.cmd` 会被回滚（环境性），不在 `test:audit`。

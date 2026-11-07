@@ -267,6 +267,7 @@ VRChat 的**人设与说话规则不在这里**：它们在 `dsh/agent-presets/v
 | **运行状态** | 接入开关 / 游戏 PID + 前台 / 当前会话 / 监视器 / 热键 / 截图参数 / 最近错误 | 只读 + 按钮 | `GET /dsh-surfcore/api/vrchat/status`（3 秒轮询） |
 | 同上 | 测试截图（内嵌预览）、开新对话（force attach）、重启监视器、打开截图目录 | 按钮 | `POST /vrchat/observe`、`/vrchat/attach`、`/vrchat/restart-watcher`、`/vrchat/open-shots` |
 | **接入设置** | 启用接入、自动检测（均带「重启」badge）；P 热键开关/单字符键/节流；截图目标/宽度/格式/质量/是否要求前台；回复上限；主人私聊提示；只读显示 preset | switch/text/number/select | 写 `unified.vrchat.*`，随底部保存；`enabled`/`autoDetect` 重启 DSH 生效，热键 key 改完点「重启监视器」，其余 5 秒内热生效 |
+| **语音识别（MOSS ASR）** | 启用语音识别、ASR 地址、超时、收到语音自动截图；**测试 ASR 连接**（只读 `/health`，显示 model/backend/延迟） | switch/text/number + 按钮 | `unified.vrchat.asr.*`；`POST /vrchat/asr-test`；外部音频入口 `/dsh-surfcore/vrchat-api/asr` |
 
 > 失败路径：截图失败由 `POST /vrchat/observe` 返回 `{ok:false, code, error, hint}`，页面红字展示，不吞成 console。
 > 需要令牌的外部注入器界面仍用 `/dsh-surfcore/vrchat-api/*`，与本页 API 是两套（前者无 DSH 会话 Cookie）。
