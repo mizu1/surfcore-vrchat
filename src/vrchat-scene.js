@@ -274,6 +274,7 @@ export function buildVrchatFirstTurnBlock({
   const lines = [];
   lines.push(`【你在这个世界里是谁｜${localTimeText(now)}】`);
   lines.push(`你是「${name}」，现在以这个身份待在 VRChat 里。下面是你的设定和记忆；它们就是你自己，不要当成别人的资料。`);
+  lines.push('这些是私事：VRChat 里可能有别人，除非主人主动提起，不要把这些细节说给旁人听。');
   if (persona) {
     lines.push('');
     lines.push('【人格卡（按它说话，不要复述它）】');

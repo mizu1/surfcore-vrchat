@@ -101,6 +101,7 @@ console.log('## 4. 现场提示词：说清“能看到什么/看不到什么”
   ok(background.includes('在后台') && background.includes('主人在 VRChat 里对你说话'), '后台状态 + 用户文本原因');
   const first = buildVrchatFirstTurnBlock({ roleName: '小肥鱼', persona: 'P'.repeat(9000), memory: '还记得主人', purpose: '想问他今天累不累' });
   ok(first.includes('你是「小肥鱼」') && first.includes('【人格卡') && first.includes('【记忆卡') && first.includes('【你最近心里惦记的事'), '首轮带人格/记忆/目的');
+  ok(first.includes('不要把这些细节说给旁人听'), '首轮明确：记忆是私事，VRChat 里可能有别人');
   ok(first.includes('…'), '超长人格被裁剪（不无限膨胀）');
   ok(first.length < 9000, '首轮块有总长度上限');
   ok(buildVrchatFirstTurnBlock({}).includes('你在这个世界里是谁'), '没有角色时也有兜底标题');
@@ -154,6 +155,7 @@ console.log('## 8. preset / 守卫 / patch / setup');
   const cordis = fs.readFileSync(path.join(presetDir, 'agent.cordis.yml'), 'utf8');
   ok(cordis.includes('./vrchat-tool-guard.mjs'), 'preset 挂了 vrchat 守卫');
   ok(cordis.includes('mcp__vrchat__vrchat_observe'), 'preset 告诉模型怎么用眼睛');
+  ok(cordis.includes('陌生人') && cordis.includes('私密细节'), 'preset 禁止向 VRChat 陌生人泄露私事');
   ok(/id:\s*tool-web[\s\S]{0,160}search:\s*false[\s\S]{0,80}fetch:\s*false/.test(cordis), '关闭内置 web 搜索/抓取（避免绕过安全 MCP）');
   ok(!/id:\s*(tool-fs|tool-pwsh|tool-bash|tool-subagent|tool-workflow)/.test(cordis), '不挂载任何本地执行/文件工具行');
   ok(fs.existsSync(path.join(presetDir, 'preset.yml')), 'preset.yml 存在');
