@@ -63,7 +63,7 @@
   新 preset `vrchat` + `vrchat-tool-guard`（无本地工具、只允许 vrchat/只读联网）、
   `build-agent-preset-patches.mjs` / `setup-dsh.mjs` 支持第三个 preset 与第四个 MCP；
   桥接只在**主人私聊**注入“主人在 VRChat”提示（群聊不泄露）。
-  测试 `test-vrchat` / `test-vrchat-service` + preset 契约 + setup 幂等；`test:audit` **155/155**。
+  测试 `test-vrchat` / `test-vrchat-service` + preset 契约 + setup 幂等；`test:audit` **156/156**。
   案例 `docs/cases/2026-11-08-vrchat-vision-step1.md`，使用说明 `docs/guides/SUBSYSTEM-VRCHAT.md`。
   未做：真实 VRChat 端到端、语音输入/输出、chatbox/OSC、世界名解析。
 - 已完成（2026-10-26 07:10–08:05）：**全项目体检（架构 / 安全 / 残留）+ 第二轮修复**——用户要求「扫一下全局看架构是否合理、有无漏洞风险、有无残留垃圾」，

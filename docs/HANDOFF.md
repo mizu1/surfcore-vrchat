@@ -18,7 +18,7 @@
   - 新 preset `dsh/agent-presets/vrchat/` + `plugins/surfcore/vrchat-tool-guard.mjs` + 生成的 `presets/vrchat.patch.yml`；
   - bridge 只在**主人私聊**注入“主人在 VRChat”提示；统一配置新增 `vrchat` 段（默认开）。
 - **测试**：`test-vrchat` / `test-vrchat-service` / `test-agent-preset-patches` / `test-audit-setup` /
-  `test-qq-tool-restrict-events` 全绿；`npm run test:audit` **155/155**（刚好等于当前 tests[] 长度）。
+  `test-qq-tool-restrict-events` 全绿；`npm run test:audit` **156/156**（刚好等于当前 tests[] 长度）。
   注意：`test-setup-dsh-idempotent.mjs` 在本机因为找不到 `dsh.cmd`（PATH 被夹具清空）会回滚失败，属**环境性已知**，
   不在 `test:audit` 里；用有 dsh CLI 的终端跑才有意义。
 - **未验证**：真实 VRChat 窗口截图（多屏/DPI/独占全屏）、新 preset 在真 DSH 里的装配、MCP 工具真实返回图像。

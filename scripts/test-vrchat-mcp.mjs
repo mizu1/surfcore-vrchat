@@ -1,0 +1,102 @@
+// VRChat MCP server（src/mcp-vrchat.js）的离线行为回归。
+//
+// 为什么需要：test-mcp-servers-stdio 只证明"能握手、能列工具"，不能证明
+// vrchat_observe 真的把插件返回的图片变成 MCP image content，也不能证明失败时
+// code/hint 真的进入模型可读的文本。这里用本机 HTTP 假插件 + 官方 MCP 客户端跑一遍。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TOKEN = 'e'.repeat(48);
+const IMAGE = Buffer.from('89504e470d0a1a0a', 'hex').toString('base64');
+
+let mode = 'ok';
+const requests = [];
+const server = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (chunk) => { body += chunk; });
+  req.on('end', () => {
+    requests.push({ method: req.method, url: req.url, token: req.headers['x-vrchat-token'], body });
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    if (req.url.endsWith('/observe') && mode === 'ok') {
+      res.end(JSON.stringify({ ok: true, image: { mimeType: 'image/png', data: IMAGE }, meta: { width: 640, height: 360, bytes: 8, foreground: true } }));
+      return;
+    }
+    if (req.url.endsWith('/observe')) {
+      res.end(JSON.stringify({ ok: false, code: 'vrchat.not-foreground', error: 'VRChat 不在前台', hint: '先切回游戏窗口' }));
+      return;
+    }
+    if (req.url.endsWith('/status')) {
+      res.end(JSON.stringify({ ok: true, active: true, pid: 42, foreground: true, sessionId: 's1', preset: 'vrchat', hotkey: { enabled: true, key: 'P' }, watcher: { running: true }, lastError: '' }));
+      return;
+    }
+    res.end(JSON.stringify({ ok: false, code: 'vrchat.unknown-route', error: 'unknown' }));
+  });
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const port = server.address().port;
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vrchat-mcp-'));
+fs.mkdirSync(path.join(tmp, 'surfcore', 'vrchat'), { recursive: true });
+fs.writeFileSync(path.join(tmp, 'surfcore', 'vrchat', 'host.json'), JSON.stringify({
+  version: 1,
+  baseUrl: `http://127.0.0.1:${port}`,
+  token: TOKEN,
+  api: '/dsh-surfcore/vrchat-api',
+}), 'utf8');
+
+let failures = 0;
+const ok = (cond, label) => {
+  if (cond) console.log(`✅ ${label}`);
+  else { failures += 1; console.error(`❌ ${label}`); }
+};
+
+const transport = new StdioClientTransport({
+  command: process.execPath,
+  args: [path.join(ROOT, 'src', 'mcp-vrchat.js')],
+  cwd: ROOT,
+  stderr: 'pipe',
+  env: { ...process.env, DSH_HOME: tmp },
+});
+const client = new Client({ name: 'vrchat-mcp-test', version: '0.0.0' });
+try {
+  await client.connect(transport);
+  const { tools } = await client.listTools();
+  const names = tools.map((tool) => tool.name).sort();
+  ok(names.join(',') === 'vrchat_observe,vrchat_status', `工具面只有两个：${names.join(', ')}`);
+
+  const observed = await client.callTool({ name: 'vrchat_observe', arguments: { target: 'vrchat' } });
+  ok(observed.isError !== true, 'observe 成功不是错误');
+  const text = observed.content?.find((block) => block.type === 'text')?.text || '';
+  const image = observed.content?.find((block) => block.type === 'image');
+  ok(text.includes('VRChat 画面') && text.includes('640×360'), '文本说明包含画面尺寸');
+  ok(image?.mimeType === 'image/png' && image?.data === IMAGE, '图片块按插件返回的 mime/base64 透传');
+  ok(requests[0]?.method === 'POST' && requests[0]?.token === TOKEN, '调用带 POST 与 x-vrchat-token');
+  ok(String(requests[0]?.body || '').includes('"target":"vrchat"'), '参数透传到插件接口');
+
+  mode = 'fail';
+  const failed = await client.callTool({ name: 'vrchat_observe', arguments: {} });
+  const failText = failed.content?.find((block) => block.type === 'text')?.text || '';
+  ok(failed.isError === true, 'observe 失败标记 isError');
+  ok(failText.includes('vrchat.not-foreground') && failText.includes('先切回游戏窗口'), '失败把 code/hint 交给模型（可行动）');
+
+  const status = await client.callTool({ name: 'vrchat_status', arguments: {} });
+  const statusText = status.content?.find((block) => block.type === 'text')?.text || '';
+  ok(statusText.includes('"pid": 42') && statusText.includes('"preset": "vrchat"'), 'status 返回结构化状态');
+} finally {
+  try { await client.close(); } catch {}
+  await new Promise((resolve) => server.close(resolve));
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+if (failures) {
+  console.error(`\n❌ ${failures} 项失败`);
+  process.exit(1);
+}
+console.log('\n✅ VRChat MCP 行为回归通过');

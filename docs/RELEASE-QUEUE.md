@@ -38,9 +38,10 @@
 ```text
 node scripts/test-vrchat.mjs           # 纯逻辑/接口/preset/setup 静态契约，全绿
 node scripts/test-vrchat-service.mjs   # 假 ctx：新进程→新会话→首轮人格/现场→outbox→换 PID→缺 preset fail-closed，全绿
+node scripts/test-vrchat-mcp.mjs       # 真 stdio MCP + 假插件：image 块 / code+hint / status，全绿
 node scripts/test-agent-preset-patches.mjs  # 3 个 preset + 守卫裸说明符，全绿
 node scripts/test-audit-setup.mjs      # 第 4 个 MCP 幂等/回滚，PASS
-npm run test:audit                     # 155/155 scripts passed（exit 0）
+npm run test:audit                     # 156/156 scripts passed（exit 0）
 powershell .../vrchat-capture.ps1 -Target screen  # 1920×1080 → 1280×720 ~100KB JPEG，ok:true
 ```
 注：`test-setup-dsh-idempotent.mjs` 在本机因 PATH 里没有 `dsh.cmd` 会被回滚（环境性），不在 `test:audit`。

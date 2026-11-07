@@ -148,7 +148,7 @@ node scripts/test-vrchat.mjs
 # 服务端假 ctx：新进程→新会话→首轮人格/现场→say→outbox→换 PID→缺 preset fail-closed
 node scripts/test-vrchat-service.mjs
 
-# 仓库门禁（本次跑过：155/155 scripts）
+# 仓库门禁（本次跑过：156/156 scripts）
 npm run test:audit
 
 # 真实截图（不需要 VRChat；截桌面验证脚本本身）
