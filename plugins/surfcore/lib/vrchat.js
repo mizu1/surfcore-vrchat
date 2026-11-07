@@ -1,0 +1,932 @@
+/**
+ * SurfCore · VRChat 接入（第一步：看见世界）
+ *
+ * 职责：
+ *   1. 常驻监视 VRChat 进程 / 前台状态 / P 热键（一个 PowerShell 子进程，见 runtime/vrchat-watch.ps1）；
+ *   2. 每检测到一个新的 VRChat 进程 → 建一条**新的 DSH 会话**（agent preset = vrchat），
+ *      旧会话取消在途回合但不删除（用户仍能在 DSH 里回看）；
+ *   3. 每轮提示词都带【VRChat 现场】：模型知道自己在一个 VR 世界里、能看到什么、看不到什么；
+ *   4. 截图（runtime/vrchat-capture.ps1）既给 MCP 工具 vrchat_observe 用，也给 P 热键用；
+ *   5. 用本地令牌接口把“AI 的回复 / 状态 / 截图”交给仓库外的 VRChat 注入器（以后接语音/OSCAR）。
+ *
+ * 为什么新会话由插件建、而不是走 QQ 桥接：
+ *   · QQ 桥接的会话 key 是 group:/private:，preset/白名单/发送审计都绑在 QQ 上；
+ *   · VRChat 是「主人一个人」的场景，需要另一套 preset（无本地工具、只允许 vrchat/web 工具）；
+ *   · 插件本来就有 ctx.sessionController（B站生物钟就这么用），不必让 QQ 进程承担 VRChat 生命周期。
+ *
+ * 失败可见（AGENTS.md §1.7）：
+ *   · 所有对外结果都是 {ok:false, code, error, hint}；
+ *   · 截图失败会在下一轮提示词里如实告诉模型（模型能向主人说明），同时写 state.lastError；
+ *   · watcher 崩溃会按退避重启，状态里能看到 restarts / lastError。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import {
+  DEFAULT_VRCHAT_CONFIG,
+  normalizeVrchatConfig,
+  parseVrchatEventLine,
+  createVrchatProcessTracker,
+  buildVrchatSceneBlock,
+  buildVrchatFirstTurnBlock,
+  extractAssistantText,
+  isPathInside,
+  shouldAcceptHotkey,
+  summarizeVrchatStatus,
+} from '../../../src/vrchat-scene.js';
+import { readUnified, writeJsonAtomic } from './store.js';
+import { resolvePersonaFile } from './persona.js';
+import { memoryCardPromptBlock } from './memory-card.js';
+import { readCurrentCharacter, readPersonaLayerText } from '../../../src/character-persona.js';
+import { buildPersonaIdentity, personaNameFromCard } from '../../../src/persona-identity.js';
+import { PLUGIN_ROOT } from './paths.js';
+
+const RUNTIME_DIR = path.join(PLUGIN_ROOT, 'runtime');
+const WATCH_SCRIPT = path.join(RUNTIME_DIR, 'vrchat-watch.ps1');
+const CAPTURE_SCRIPT = path.join(RUNTIME_DIR, 'vrchat-capture.ps1');
+const API_PREFIX = '/dsh-surfcore/vrchat-api';
+const HOST_FILE_VERSION = 1;
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_SHOTS = 200;
+const OUTBOX_LIMIT = 200;
+const OUTBOX_FILE_LIMIT = 2 * 1024 * 1024;
+const ONE_SECOND = 1000;
+
+const SYSTEM_ROOT = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+const POWERSHELL = (() => {
+  const candidate = path.join(SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  try {
+    if (fs.existsSync(candidate)) return candidate;
+  } catch {}
+  return 'powershell.exe';
+})();
+
+function codedError(code, message, hint = '', extra = {}) {
+  const error = new Error(message);
+  error.code = String(code || 'vrchat.failed');
+  error.hint = String(hint || '');
+  Object.assign(error, extra);
+  return error;
+}
+
+function textFile(file, fallback = '') {
+  try { return fs.readFileSync(file, 'utf8').trim(); } catch { return fallback; }
+}
+
+function readJson(file, fallback = null) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+
+function clip(text, max) {
+  const value = String(text ?? '').trim();
+  if (value.length <= max) return value;
+  return `${value.slice(0, Math.max(1, max - 1))}…`;
+}
+
+function safeId(value, fallback = 'default') {
+  const text = String(value ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+  return text.slice(0, 40) || fallback;
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+/**
+ * @param {object} opts
+ * @param {object} opts.ctx                 Cordis host context
+ * @param {string} opts.stateDir            ~/.dsh/surfcore
+ * @param {() => string} opts.currentDshUrl DSH 当前 Web 地址（写 host.json 用）
+ * @param {(msg:string,...args:any[])=>void} [opts.pluginLog]
+ * @param {string} [opts.version]
+ */
+export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', pluginLog = () => {}, version = '' } = {}) {
+  const root = path.join(stateDir, 'vrchat');
+  const shotsDir = path.join(root, 'shots');
+  const agentsDir = path.join(root, 'agents');
+  const stateFile = path.join(root, 'state.json');
+  const hostFile = path.join(root, 'host.json');
+  const tokenFile = path.join(root, 'host-token');
+  const outboxFile = path.join(root, 'outbox.jsonl');
+
+  let config = normalizeVrchatConfig(readUnified().config?.vrchat);
+  const tracker = createVrchatProcessTracker();
+  let state = {
+    version: 1,
+    active: false,
+    pid: 0,
+    hwnd: 0,
+    foreground: false,
+    sessionId: '',
+    reason: '',
+    startedAt: '',
+    lastError: '',
+    heartbeatAt: 0,
+    updatedAt: '',
+    updatedAtMs: 0,
+  };
+
+  let watcher = { running: false, restarts: 0, lastError: '', startedAt: '', lastExitCode: null };
+  let watcherChild = null;
+  let restartTimer = null;
+  let restartDelay = ONE_SECOND;
+  let heartbeatTimer = null;
+  let hostTimer = null;
+  let disposed = false;
+  let started = false;
+
+  let sessionId = '';
+  let sessionPid = 0;
+  let sessionCharacterId = '';
+  let sessionPromise = null;
+  let workspaceId = '';
+  let promptChain = Promise.resolve();
+  let requestSeq = 0;
+  let lastHotkeyAt = 0;
+  let lastError = '';
+  let shotCount = 0;
+  let hostSeq = 0;
+
+  const pendingReplies = new Map(); // turn -> { text, at }
+  const outbox = [];
+  const disposers = [];
+  let outboxSeq = 0;
+  const waiters = new Set();
+
+  // ── 基础 ────────────────────────────────────────────────────────────────
+  function ensureDirs() {
+    for (const dir of [root, shotsDir, agentsDir]) {
+      try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+    }
+  }
+
+  function token() {
+    try {
+      const existing = textFile(tokenFile);
+      if (/^[a-f0-9]{32,96}$/.test(existing)) return existing;
+    } catch {}
+    ensureDirs();
+    const next = crypto.randomBytes(24).toString('hex');
+    try {
+      fs.writeFileSync(tokenFile, next, { encoding: 'utf8', mode: 0o600 });
+      try { fs.chmodSync(tokenFile, 0o600); } catch {}
+    } catch (error) {
+      pluginLog('[vrchat] 写 host-token 失败：', String(error?.message ?? error));
+    }
+    return next;
+  }
+
+  function tokenMatches(candidate) {
+    const expected = token();
+    if (!expected) return false;
+    const given = String(candidate ?? '');
+    if (!given || given.length !== expected.length) return false;
+    try { return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected)); } catch { return false; }
+  }
+
+  function setState(patch = {}) {
+    const at = Date.now();
+    state = {
+      ...state,
+      ...patch,
+      version: 1,
+      heartbeatAt: at,
+      updatedAt: new Date(at).toISOString(),
+      updatedAtMs: at,
+    };
+    try { writeJsonAtomic(stateFile, state); } catch (error) {
+      pluginLog('[vrchat] 写 state.json 失败：', String(error?.message ?? error));
+    }
+    return state;
+  }
+
+  function hostPayload() {
+    hostSeq += 1;
+    return {
+      version: HOST_FILE_VERSION,
+      baseUrl: String(currentDshUrl() || '').replace(/\/+$/, ''),
+      token: token(),
+      api: API_PREFIX,
+      sessionId,
+      pid: state.pid || 0,
+      active: state.active === true,
+      pluginVersion: String(version || ''),
+      seq: hostSeq,
+      updatedAt: nowIso(),
+    };
+  }
+
+  function writeHostFile() {
+    ensureDirs();
+    try {
+      const tmp = `${hostFile}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, `${JSON.stringify(hostPayload(), null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmp, hostFile);
+      try { fs.chmodSync(hostFile, 0o600); } catch {}
+    } catch (error) {
+      pluginLog('[vrchat] 写 host.json 失败：', String(error?.message ?? error));
+    }
+  }
+
+  function readHostFile() {
+    return readJson(hostFile, null);
+  }
+
+  // ── 配置 / 角色 / 记忆 ──────────────────────────────────────────────────
+  function reloadConfig() {
+    config = normalizeVrchatConfig(readUnified().config?.vrchat);
+    return config;
+  }
+
+  function ownerInfo() {
+    const unified = readUnified().config ?? {};
+    const admin = unified.admin ?? {};
+    const name = String(admin.displayName || '').trim() || '主人';
+    return { name };
+  }
+
+  function roleInfo() {
+    let cur = null;
+    try { cur = readCurrentCharacter(); } catch {}
+    let personaFile = '';
+    try { personaFile = resolvePersonaFile() || ''; } catch {}
+    const unified = readUnified().config ?? {};
+    const split = unified?.persona?.mode === 'split';
+    const core = personaFile ? textFile(personaFile) : '';
+    const full = split ? core : (readPersonaLayerText('full') || core);
+    const persona = composeForVrchat({ full, split, name: cur?.name || '', owner: ownerInfo().name });
+    let name = String(cur?.name || '').trim();
+    if (!name) {
+      const heading = persona.match(/^#\s*([^\n#]{1,40})/m);
+      name = heading ? heading[1].trim() : '小肥鱼';
+    }
+    return { id: cur?.id || '', name, persona, hasPersona: Boolean(persona) };
+  }
+
+  function composeForVrchat({ full, split, name, owner }) {
+    try {
+      if (!full) return '';
+      const identity = buildPersonaIdentity({ name: personaNameFromCard(full, name || '这个角色'), owner });
+      if (!split) return full;
+      return composePersonaLayers({
+        core: full,
+        identity,
+        tone: readPersonaLayerText('tone') || '',
+        daily: readPersonaLayerText('daily') || '',
+        personaMode: 'tone',
+        mode: 'v2',
+        maxChars: 4200,
+      }).text || full;
+    } catch {
+      return full || '';
+    }
+  }
+
+  function memoryBlock() {
+    try {
+      const unified = readUnified().config ?? {};
+      if (unified?.memoryCard?.enabled === false) return '';
+      return String(memoryCardPromptBlock('qq') || '').trim();
+    } catch {
+      return '';
+    }
+  }
+
+  function purposeBlock() {
+    let cur = null;
+    try { cur = readCurrentCharacter(); } catch {}
+    const file = cur?.id
+      ? path.join(stateDir, 'characters', cur.id, 'purpose-outreach.json')
+      : path.join(stateDir, 'purpose-outreach.json');
+    const value = readJson(file, null);
+    if (!value || typeof value !== 'object') return '';
+    const bits = [];
+    const pending = (Array.isArray(value.pending) ? value.pending : []).filter((p) => p?.text).slice(-4).map((p) => clip(p.text, 80));
+    if (pending.length) bits.push(`心里还惦记着：${pending.join('；')}`);
+    if (value.lastPurpose) bits.push(`最近在想的：${clip(value.lastPurpose, 100)}`);
+    if (value.lastEmotionText) bits.push(`最近的心情：${clip(value.lastEmotionText, 40)}`);
+    return bits.join('\n');
+  }
+
+  // ── 会话 ────────────────────────────────────────────────────────────────
+  function controller() {
+    try { return ctx?.sessionController ?? ctx?.get?.('sessionController'); } catch { return null; }
+  }
+
+  function service(name) {
+    try {
+      const direct = ctx?.[name];
+      if (direct) return direct;
+    } catch {}
+    try { return ctx?.get?.(name); } catch { return undefined; }
+  }
+
+  async function resolvePreset() {
+    const servicePresets = service('agentPresets');
+    if (!servicePresets) return config.preset;
+    try {
+      const rows = typeof servicePresets.list === 'function' ? await servicePresets.list() : null;
+      const list = Array.isArray(rows) ? rows : (Array.isArray(rows?.presets) ? rows.presets : []);
+      if (!list.length) return config.preset;
+      return list.some((item) => String(item?.id ?? '') === config.preset) ? config.preset : '';
+    } catch {
+      return config.preset;
+    }
+  }
+
+  async function ensureWorkspace() {
+    if (workspaceId) return workspaceId;
+    const wsController = service('workspaceController');
+    if (!wsController?.create) return '';
+    ensureDirs();
+    try {
+      const value = await wsController.create({ path: agentsDir });
+      const workspace = value?.workspace ?? value?.data?.workspace ?? value;
+      const id = String(workspace?.workspaceId ?? '').trim();
+      if (!id) return '';
+      workspaceId = id;
+      if (value?.created && typeof wsController.rename === 'function') {
+        try { await wsController.rename({ workspaceId: id, title: config.workspaceTitle }); } catch {}
+      }
+      return id;
+    } catch (error) {
+      pluginLog('[vrchat] 创建工作区失败，退回专用 cwd：', String(error?.message ?? error));
+      return '';
+    }
+  }
+
+  async function createSessionFor(pid, reason) {
+    const ctl = controller();
+    if (!ctl?.create) {
+      throw codedError('vrchat.session-unavailable', 'DSH 会话服务还没就绪', '等 DSH 完成加载后重试；持续出现就重启 DSH');
+    }
+    const preset = await resolvePreset();
+    if (!preset) {
+      throw codedError(
+        'vrchat.preset-missing',
+        `找不到 agent preset "${config.preset}"，无法在 VRChat 里开始对话`,
+        '运行 node scripts/setup-dsh.mjs desktop，然后重启 DSH（新 preset 只在启动时装配）',
+      );
+    }
+    if (sessionId) {
+      try { await ctl.cancel?.({ sessionId }); } catch {}
+    }
+    const role = roleInfo();
+    sessionCharacterId = role.id || '';
+    const id = `vrchat-${safeId(role.id || 'default')}-${pid}-${Date.now().toString(36)}`;
+    const params = {};
+    const ws = await ensureWorkspace();
+    if (ws) params.workspaceId = ws;
+    else params.cwd = agentsDir;
+    params.agentPreset = preset;
+    await ctl.create({ sessionId: id, ...params });
+    sessionId = id;
+    sessionPid = pid;
+    pendingReplies.clear();
+    setState({ sessionId: id, pid, reason, lastError: '' });
+    writeHostFile();
+    pluginLog(`[vrchat] 新会话 ${id}（PID ${pid}，preset ${preset}）`);
+    // 第一条提示词：人格 + 记忆 + 现场；让 AI 先用眼睛看，再说第一句。
+    await sendPromptNow({ reason, first: true, persona: role });
+    return id;
+  }
+
+  function ensureSession(pid, reason = 'process-start') {
+    if (sessionId && sessionPid === pid) return Promise.resolve(sessionId);
+    if (sessionPromise) return sessionPromise;
+    sessionPromise = createSessionFor(pid, reason).finally(() => { sessionPromise = null; });
+    return sessionPromise;
+  }
+
+  function promptText({ reason, first, persona, text, key }) {
+    const snapshot = tracker.snapshot();
+    const role = persona ?? roleInfo();
+    const parts = [];
+    if (first) {
+      parts.push(buildVrchatFirstTurnBlock({
+        roleName: role.name,
+        persona: role.persona,
+        memory: memoryBlock(),
+        purpose: purposeBlock(),
+      }));
+    }
+    parts.push(buildVrchatSceneBlock({
+      pid: snapshot.pid || state.pid || sessionPid,
+      foreground: snapshot.foreground,
+      windowWidth: state.windowWidth || 0,
+      windowHeight: state.windowHeight || 0,
+      reason,
+      key: key || config.hotkey.key,
+      replyMaxChars: config.replyMaxChars,
+    }));
+    if (text) parts.push(String(text).trim());
+    return parts.filter(Boolean).join('\n\n');
+  }
+
+  /**
+   * 真正把一轮送进 DSH。所有调用串行，保证“新进程欢迎语”先于热键截图。
+   * @param {{reason?:string, first?:boolean, persona?:object, text?:string, image?:object, key?:string}} opts
+   */
+  function sendPromptNow(opts = {}) {
+    const run = async () => {
+      if (!sessionId) throw codedError('vrchat.no-session', '还没有 VRChat 会话', '先启动 VRChat，或调用 /attach 附着进程');
+      const ctl = controller();
+      if (!ctl?.prompt) throw codedError('vrchat.session-unavailable', 'DSH 会话服务不可用', '重启 DSH 后重试');
+      const snapshot = tracker.snapshot();
+      const body = promptText({
+        reason: opts.reason || 'user-text',
+        first: opts.first === true,
+        persona: opts.persona,
+        text: opts.text,
+        key: opts.key,
+      });
+      const content = [{ type: 'text', text: body }];
+      if (opts.image?.base64 && opts.image?.mimeType) {
+        content.push({
+          type: 'image',
+          mediaType: opts.image.mimeType,
+          data: opts.image.base64,
+          name: opts.image.name || `vrchat-${Date.now()}.${opts.image.mimeType === 'image/png' ? 'png' : 'jpg'}`,
+        });
+      }
+      requestSeq += 1;
+      const requestId = `vrchat-${Date.now()}-${requestSeq}`;
+      await ctl.prompt({ requestId, sessionId, mode: 'queue', content });
+      setState({ sessionId, pid: snapshot.pid || sessionPid, foreground: snapshot.foreground, reason: opts.reason || 'user-text', lastError: '' });
+      return { ok: true, sessionId, requestId };
+    };
+    promptChain = promptChain.then(run, run);
+    return promptChain;
+  }
+
+  function sessionEvent(session, event) {
+    if (!sessionId || !session || session.id !== sessionId) return;
+    const type = event?.type;
+    if (type === 'assistant/message') {
+      const text = extractAssistantText(event?.data?.message);
+      const turn = Number(event?.data?.turn) || 0;
+      if (text) pendingReplies.set(turn, { text: clip(text, 2000), at: Date.now() });
+      return;
+    }
+    if (type === 'turn/end') {
+      const turn = Number(event?.data?.turn) || 0;
+      const pending = pendingReplies.get(turn);
+      pendingReplies.delete(turn);
+      if (pending?.text) pushReply(pending.text, turn);
+    }
+  }
+
+  function pushReply(text, turn) {
+    outboxSeq += 1;
+    const entry = { id: outboxSeq, type: 'reply', text, turn, at: Date.now(), atIso: nowIso() };
+    outbox.push(entry);
+    if (outbox.length > OUTBOX_LIMIT) outbox.splice(0, outbox.length - OUTBOX_LIMIT);
+    try {
+      ensureDirs();
+      fs.appendFileSync(outboxFile, `${JSON.stringify(entry)}\n`, 'utf8');
+      const stat = fs.statSync(outboxFile);
+      if (stat.size > OUTBOX_FILE_LIMIT) {
+        try { fs.rmSync(`${outboxFile}.1`, { force: true }); } catch {}
+        fs.renameSync(outboxFile, `${outboxFile}.1`);
+      }
+    } catch (error) {
+      pluginLog('[vrchat] 写 outbox 失败：', String(error?.message ?? error).slice(0, 160));
+    }
+    for (const waiter of waiters) {
+      try { waiter([entry]); } catch {}
+    }
+    return entry;
+  }
+
+  function eventsSince(since = 0) {
+    const cursor = Number(since) || 0;
+    return outbox.filter((entry) => entry.id > cursor);
+  }
+
+  function waitForEvents(since = 0, waitMs = 0) {
+    const pending = eventsSince(since);
+    if (pending.length || waitMs <= 0) return Promise.resolve({ events: pending, cursor: outboxSeq });
+    const deadline = Date.now() + Math.max(0, Math.min(30000, Number(waitMs) || 0));
+    return new Promise((resolve) => {
+      let timer = null;
+      const done = () => {
+        if (timer) clearTimeout(timer);
+        waiters.delete(onEvent);
+        resolve({ events: eventsSince(since), cursor: outboxSeq });
+      };
+      const onEvent = () => done();
+      waiters.add(onEvent);
+      timer = setTimeout(done, Math.max(0, deadline - Date.now()));
+      timer.unref?.();
+    });
+  }
+
+  // ── 截图 ────────────────────────────────────────────────────────────────
+  function capture({ target = config.capture.target, requireForeground = config.capture.requireForeground } = {}) {
+    const cleanTarget = target === 'screen' ? 'screen' : 'vrchat';
+    ensureDirs();
+    const args = [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', CAPTURE_SCRIPT,
+      '-Target', cleanTarget,
+      '-OutDir', shotsDir,
+      '-MaxWidth', String(config.capture.maxWidth),
+      '-Format', config.capture.format,
+      '-Quality', String(config.capture.quality),
+    ];
+    if (requireForeground && cleanTarget === 'vrchat') args.push('-RequireForeground');
+    return new Promise((resolve, reject) => {
+      execFile(POWERSHELL, args, {
+        windowsHide: true,
+        timeout: config.capture.timeoutMs,
+        maxBuffer: 4 * 1024 * 1024,
+        encoding: 'utf8',
+      }, (error, stdout, stderr) => {
+        const line = String(stdout ?? '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
+        let payload = null;
+        try { payload = JSON.parse(line); } catch {}
+        if (!payload || payload.ok !== true) {
+          const code = String(payload?.code || (error?.killed ? 'vrchat.capture-timeout' : 'vrchat.capture-failed'));
+          const message = String(payload?.error || stderr || error?.message || '截图失败').slice(0, 300);
+          reject(codedError(code, message, captureHint(code)));
+          return;
+        }
+        try {
+          if (!isPathInside(shotsDir, payload.path)) {
+            reject(codedError('vrchat.capture-outside', '截图脚本返回了工作目录之外的路径，已拒绝读取', '检查 runtime/vrchat-capture.ps1 是否被篡改'));
+            return;
+          }
+          const bytes = fs.readFileSync(payload.path);
+          if (!bytes.length) { reject(codedError('vrchat.capture-empty', '截图文件是空的', '再按一次 P；若持续出现，检查权限/杀软')); return; }
+          if (bytes.length > MAX_IMAGE_BYTES) {
+            reject(codedError('vrchat.capture-too-large', `截图太大（${Math.round(bytes.length / 1048576)}MB）`, '把 capture.maxWidth 调小，或格式改成 jpeg'));
+            return;
+          }
+          shotCount += 1;
+          if (shotCount % 25 === 0) pruneShots();
+          resolve({
+            ok: true,
+            path: payload.path,
+            mimeType: String(payload.mimeType || 'image/jpeg'),
+            width: Number(payload.width) || 0,
+            height: Number(payload.height) || 0,
+            bytes: bytes.length,
+            base64: bytes.toString('base64'),
+            pid: Number(payload.pid) || 0,
+            foreground: payload.foreground === true,
+            capturedAt: String(payload.capturedAt || ''),
+          });
+        } catch (exception) {
+          reject(codedError('vrchat.capture-read', `读截图失败：${String(exception?.message ?? exception).slice(0, 160)}`, '检查截图目录权限后重试'));
+        }
+      });
+    });
+  }
+
+  function captureHint(code) {
+    if (code === 'vrchat.not-running') return '启动 VRChat 再试；如果刚启动，等几秒让窗口出现';
+    if (code === 'vrchat.not-foreground') return '先切到 VRChat 游戏窗口再截图；本功能只截游戏画面，不截桌面';
+    if (code === 'vrchat.minimized') return '把 VRChat 窗口还原（不要最小化）再试';
+    return '再试一次；若持续失败，查看 ~/.dsh/surfcore/plugin.log 里的 [vrchat] 日志';
+  }
+
+  function captureErrorText(error) {
+    const code = String(error?.code || 'vrchat.capture-failed');
+    const message = String(error?.message ?? error ?? '截图失败').slice(0, 200);
+    return `${message}（${code}）`;
+  }
+
+  function pruneShots() {
+    try {
+      const files = fs.readdirSync(shotsDir)
+        .filter((name) => /^vrchat_.*\.(jpg|png)$/i.test(name))
+        .map((name) => {
+          const full = path.join(shotsDir, name);
+          let mtime = 0;
+          try { mtime = fs.statSync(full).mtimeMs; } catch {}
+          return { full, mtime };
+        })
+        .sort((a, b) => b.mtime - a.mtime);
+      for (const item of files.slice(MAX_SHOTS)) {
+        try { fs.unlinkSync(item.full); } catch {}
+      }
+    } catch {}
+  }
+
+  // ── 进程 / 热键 ─────────────────────────────────────────────────────────
+  async function handleProcessStart(pid, kind, retried = false) {
+    const snapshot = tracker.snapshot();
+    setState({
+      active: true,
+      pid,
+      hwnd: snapshot.hwnd || 0,
+      foreground: snapshot.foreground === true,
+      startedAt: nowIso(),
+      reason: kind === 'switch' ? 'process-switch' : 'process-start',
+      lastError: '',
+    });
+    try {
+      await ensureSession(pid, kind === 'switch' ? 'process-start' : 'process-start');
+    } catch (error) {
+      lastError = `${String(error?.message ?? error).slice(0, 240)}${error?.hint ? `｜${error.hint}` : ''}`;
+      setState({ lastError });
+      pluginLog('[vrchat] 新进程建会话失败：', lastError);
+      // DSH 刚启动时 sessionController 可能还没就绪（插件先于宿主服务装配）。
+      // 只补一次 5 秒重试；preset 缺失这类终态错误不重试，等用户重装/重启。
+      if (!retried && String(error?.code || '') === 'vrchat.session-unavailable') {
+        const timer = setTimeout(() => {
+          if (disposed) return;
+          if (tracker.snapshot().pid === pid && !sessionId) void handleProcessStart(pid, kind, true);
+        }, 5000);
+        timer.unref?.();
+      }
+    }
+  }
+
+  function handleProcessExit(pid) {
+    setState({ active: false, pid: 0, hwnd: 0, foreground: false, sessionId, lastError: '' });
+    if (sessionId) {
+      try { void controller()?.cancel?.({ sessionId }); } catch {}
+    }
+    sessionPid = 0;
+    pendingReplies.clear();
+    pluginLog(`[vrchat] VRChat 已退出（PID ${pid}）；会话 ${sessionId || '（无）'} 保留可回看`);
+  }
+
+  async function handleHotkey(key = config.hotkey.key) {
+    const pressedAt = Date.now();
+    if (!shouldAcceptHotkey(lastHotkeyAt, pressedAt, config.hotkey.minGapMs)) return { ok: true, skipped: 'throttled' };
+    lastHotkeyAt = pressedAt;
+    const snapshot = tracker.snapshot();
+    if (!snapshot.active) return { ok: false, code: 'vrchat.not-running', error: 'VRChat 没在运行', hint: '启动游戏后再按 P' };
+    try {
+      if (!sessionId || sessionPid !== snapshot.pid) {
+        await ensureSession(snapshot.pid, 'hotkey');
+      }
+      const shot = await capture({ target: 'vrchat', requireForeground: true });
+      await sendPromptNow({
+        reason: 'hotkey',
+        key,
+        text: `主人刚才在 VRChat 里按下了 ${key}，把眼前的画面截给你。先说你看到了什么，再自然接一句。`,
+        image: shot,
+      });
+      return { ok: true, sessionId, shot: { width: shot.width, height: shot.height, bytes: shot.bytes } };
+    } catch (error) {
+      const code = String(error?.code || 'vrchat.hotkey-failed');
+      const message = String(error?.message ?? error ?? '按 P 截图失败').slice(0, 240);
+      lastError = `${message}${error?.hint ? `｜${error.hint}` : ''}`;
+      setState({ lastError });
+      pluginLog('[vrchat] P 截图失败：', lastError);
+      // 让模型知道这次没看到画面（而不是凭空编），同时把失败说给主人听。
+      try {
+        await sendPromptNow({
+          reason: 'reply-retry',
+          text: `主人按了 ${key}，但这次没有拿到画面：${captureErrorText(error)}。不要编造画面；可以调用 mcp__vrchat__vrchat_observe 再试一次，还失败就如实说没看到。`,
+        });
+      } catch {}
+      return { ok: false, code, error: message, hint: String(error?.hint || captureHint(code)) };
+    }
+  }
+
+  // ── watcher ─────────────────────────────────────────────────────────────
+  function handleWatcherLine(line) {
+    const event = parseVrchatEventLine(line);
+    if (!event) return;
+    const result = tracker.feed(event);
+    if (result.kind === 'hello') {
+      pluginLog(`[vrchat] 监视器就绪（热键 ${config.hotkey.key}）`);
+      return;
+    }
+    if (result.kind === 'start' || result.kind === 'switch') {
+      void handleProcessStart(result.pid, result.kind);
+      return;
+    }
+    if (result.kind === 'exit') {
+      handleProcessExit(result.pid);
+      return;
+    }
+    if (result.kind === 'foreground') {
+      setState({ foreground: result.foreground === true, active: true, pid: result.pid });
+      return;
+    }
+    if (result.kind === 'hotkey') {
+      void handleHotkey(result.key);
+    }
+  }
+
+  function scheduleWatcherRestart(reason) {
+    if (disposed || restartTimer) return;
+    watcher.restarts += 1;
+    watcher.lastError = String(reason || '').slice(0, 240);
+    const delay = restartDelay;
+    restartDelay = Math.min(30000, Math.max(1000, restartDelay * 2));
+    pluginLog(`[vrchat] 监视器退出（${watcher.lastError || '未知原因'}），${Math.round(delay / 1000)}s 后重启（第 ${watcher.restarts} 次）`);
+    setState({ lastError: `监视器退出：${watcher.lastError || '未知原因'}` });
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      if (!disposed) startWatcher();
+    }, delay);
+    restartTimer.unref?.();
+  }
+
+  function startWatcher() {
+    if (disposed) return;
+    if (process.platform !== 'win32') {
+      watcher = { ...watcher, running: false, lastError: '仅支持 Windows' };
+      setState({ lastError: 'VRChat 接入仅支持 Windows' });
+      return;
+    }
+    if (!fs.existsSync(WATCH_SCRIPT)) {
+      watcher = { ...watcher, running: false, lastError: `缺少监视脚本 ${WATCH_SCRIPT}` };
+      setState({ lastError: watcher.lastError });
+      pluginLog('[vrchat] ', watcher.lastError);
+      return;
+    }
+    try {
+      const child = spawn(POWERSHELL, [
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        '-File', WATCH_SCRIPT,
+        '-ParentPid', String(process.pid),
+        '-PollMs', '50',
+        '-ProcessEveryMs', '1000',
+        '-Key', config.hotkey.key,
+      ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      watcherChild = child;
+      watcher = { running: true, restarts: watcher.restarts, lastError: '', startedAt: nowIso(), lastExitCode: null };
+      setState({ lastError: '' });
+      const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+      lines.on('line', (line) => handleWatcherLine(line));
+      let stderrTail = '';
+      child.stderr?.on('data', (chunk) => {
+        const text = String(chunk ?? '').slice(0, 2000);
+        stderrTail = `${stderrTail}${text}`.slice(-2000);
+        if (text.trim()) pluginLog('[vrchat] watcher stderr：', text.trim().slice(0, 400));
+      });
+      child.on('error', (error) => {
+        watcher = { ...watcher, running: false, lastError: String(error?.message ?? error) };
+        setState({ lastError: watcher.lastError });
+        scheduleWatcherRestart(watcher.lastError);
+      });
+      child.on('exit', (code, signal) => {
+        watcherChild = null;
+        watcher = { ...watcher, running: false, lastExitCode: code ?? null, lastError: stderrTail.trim() || (signal ? `signal ${signal}` : `exit ${code}`) };
+        if (!disposed) scheduleWatcherRestart(watcher.lastError);
+      });
+      // 稳定运行 30 秒后把退避重置，避免偶发一次崩溃后永远等 30 秒。
+      const stabilize = setTimeout(() => { restartDelay = ONE_SECOND; }, 30000);
+      stabilize.unref?.();
+      pluginLog(`[vrchat] 监视器已启动（热键 ${config.hotkey.key}，自动检测 ${config.autoDetect ? '开' : '关'}）`);
+    } catch (error) {
+      watcher = { ...watcher, running: false, lastError: String(error?.message ?? error) };
+      setState({ lastError: `启动监视器失败：${watcher.lastError}` });
+      scheduleWatcherRestart(watcher.lastError);
+    }
+  }
+
+  // ── 对外 ────────────────────────────────────────────────────────────────
+  function status() {
+    return summarizeVrchatStatus({
+      config,
+      state: { ...state, active: state.active === true, foreground: state.foreground === true },
+      watcher,
+      sessionId,
+      lastError,
+      outbox: { count: outboxSeq },
+    });
+  }
+
+  async function attach({ pid = 0, force = false } = {}) {
+    const targetPid = Number(pid) || 0;
+    const snapshot = tracker.snapshot();
+    try {
+      if (targetPid && targetPid !== snapshot.pid) {
+        if (snapshot.active && snapshot.pid) {
+          tracker.feed({ type: 'process', event: 'exit', pid: snapshot.pid });
+        }
+        const result = tracker.feed({ type: 'process', event: 'start', pid: targetPid, hwnd: 0 });
+        setState({ active: true, pid: targetPid, foreground: false, startedAt: nowIso(), reason: 'attach' });
+        await ensureSession(targetPid, 'service-attach');
+        return { ok: true, ...status(), attached: result.kind };
+      }
+      if (!snapshot.active && !targetPid) {
+        return { ok: false, code: 'vrchat.not-running', error: '没有检测到 VRChat 进程', hint: '先启动 VRChat；或调用 /attach 时带上 pid' };
+      }
+      if (force && (snapshot.pid || targetPid)) {
+        await ensureSession(snapshot.pid || targetPid, 'service-attach');
+        return { ok: true, ...status(), attached: 'force' };
+      }
+      if (!sessionId && snapshot.pid) await ensureSession(snapshot.pid, 'service-attach');
+      return { ok: true, ...status() };
+    } catch (error) {
+      lastError = `${String(error?.message ?? error).slice(0, 240)}${error?.hint ? `｜${error.hint}` : ''}`;
+      setState({ lastError });
+      throw error;
+    }
+  }
+
+  async function say(text) {
+    const body = String(text ?? '').trim();
+    if (!body) return { ok: false, code: 'vrchat.empty-text', error: '文本为空', hint: '传一段非空文本再试' };
+    const snapshot = tracker.snapshot();
+    if (!snapshot.active) return { ok: false, code: 'vrchat.not-running', error: 'VRChat 没在运行', hint: '启动游戏后再发' };
+    if (!sessionId || sessionPid !== snapshot.pid) await ensureSession(snapshot.pid, 'user-text');
+    const result = await sendPromptNow({ reason: 'user-text', text: clip(body, 4000) });
+    return { ok: true, ...result };
+  }
+
+  async function observe({ target = config.capture.target, requireForeground = config.capture.requireForeground } = {}) {
+    const shot = await capture({ target, requireForeground });
+    return { ok: true, image: { mimeType: shot.mimeType, data: shot.base64 }, meta: { width: shot.width, height: shot.height, bytes: shot.bytes, pid: shot.pid, foreground: shot.foreground } };
+  }
+
+  function start() {
+    if (started || disposed) return status();
+    started = true;
+    ensureDirs();
+    token();
+    setState({ active: false, pid: 0, foreground: false });
+    writeHostFile();
+    if (!config.enabled) {
+      pluginLog('[vrchat] 已关闭（unified config 的 vrchat.enabled=false）');
+      return status();
+    }
+    if (!config.autoDetect) {
+      pluginLog('[vrchat] 自动检测已关闭；等待外部注入器调用 /attach');
+    } else {
+      startWatcher();
+    }
+    try {
+      const off = ctx?.on?.('session/event', (session, event) => {
+        try { sessionEvent(session, event); } catch (error) { pluginLog('[vrchat] 会话事件处理失败：', String(error?.message ?? error).slice(0, 160)); }
+      });
+      if (typeof off === 'function') disposers.push(off);
+    } catch (error) {
+      pluginLog('[vrchat] 注册会话事件监听失败：', String(error?.message ?? error));
+    }
+    heartbeatTimer = setInterval(() => {
+      if (disposed) return;
+      const snapshot = tracker.snapshot();
+      setState({ active: snapshot.active === true, pid: snapshot.pid, hwnd: snapshot.hwnd, foreground: snapshot.foreground });
+    }, 5000);
+    heartbeatTimer.unref?.();
+    hostTimer = setInterval(() => { if (!disposed) writeHostFile(); }, 120000);
+    hostTimer.unref?.();
+    return status();
+  }
+
+  function dispose() {
+    disposed = true;
+    try { if (restartTimer) clearTimeout(restartTimer); } catch {}
+    restartTimer = null;
+    try { if (heartbeatTimer) clearInterval(heartbeatTimer); } catch {}
+    try { if (hostTimer) clearInterval(hostTimer); } catch {}
+    for (const off of disposers) { try { off(); } catch {} }
+    disposers.length = 0;
+    try { watcherChild?.kill?.(); } catch {}
+    watcherChild = null;
+    watcher = { ...watcher, running: false };
+    setState({ active: false, pid: 0, foreground: false });
+    setState({ lastError: '' });
+  }
+
+  function stopWatcher() {
+    try { watcherChild?.kill?.(); } catch {}
+    watcherChild = null;
+    watcher = { ...watcher, running: false };
+  }
+
+  function restartWatcher() {
+    stopWatcher();
+    restartDelay = ONE_SECOND;
+    if (!disposed && config.enabled && config.autoDetect) startWatcher();
+    return status();
+  }
+
+  return {
+    apiPrefix: API_PREFIX,
+    token,
+    tokenMatches,
+    start,
+    dispose,
+    status,
+    reloadConfig,
+    attach,
+    say,
+    observe,
+    capture,
+    hotkey: handleHotkey,
+    eventsSince,
+    waitForEvents,
+    pushReply,
+    hostFile,
+    stateFile,
+    shotsDir,
+    writeHostFile,
+    readHostFile,
+    stopWatcher,
+    restartWatcher,
+    getConfig: () => ({ ...config }),
+  };
+}

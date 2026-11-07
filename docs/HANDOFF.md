@@ -5,6 +5,41 @@
 
 ---
 
+## 快照：2026-11-08 04:00（VRChat 第一步：看见世界；代码完成、未装机/未接真游戏）
+
+### 当前事实
+
+- **分支/工作区**：`D:\ProgramProject\Python\surfcore-vrchat\surfcore` @ `main`（基线 `0ce8580` = v0.8.9 + 本批改动）。
+  live 插件 junction 指向本仓库；但 **profile 还没跑新 setup**，所以运行中的 DSH 里还没有 `vrchat` preset / `mcp-vrchat`。
+- **本批**：
+  - `src/vrchat-scene.js`（纯逻辑）+ 插件 `lib/vrchat.js` / `lib/vrchat-api.js`；
+  - `runtime/vrchat-watch.ps1`（进程/前台/P 键，一行一个 JSON）+ `runtime/vrchat-capture.ps1`（客户区截图→1280 JPEG）；
+  - `src/mcp-vrchat.js`（`vrchat_observe` / `vrchat_status`），setup 挂第 4 个 MCP；
+  - 新 preset `dsh/agent-presets/vrchat/` + `plugins/surfcore/vrchat-tool-guard.mjs` + 生成的 `presets/vrchat.patch.yml`；
+  - bridge 只在**主人私聊**注入“主人在 VRChat”提示；统一配置新增 `vrchat` 段（默认开）。
+- **测试**：`test-vrchat` / `test-vrchat-service` / `test-agent-preset-patches` / `test-audit-setup` /
+  `test-qq-tool-restrict-events` 全绿；`npm run test:audit` **154/154**（刚好等于当前 tests[] 长度）。
+  注意：`test-setup-dsh-idempotent.mjs` 在本机因为找不到 `dsh.cmd`（PATH 被夹具清空）会回滚失败，属**环境性已知**，
+  不在 `test:audit` 里；用有 dsh CLI 的终端跑才有意义。
+- **未验证**：真实 VRChat 窗口截图（多屏/DPI/独占全屏）、新 preset 在真 DSH 里的装配、MCP 工具真实返回图像。
+  截图脚本已用 `-Target screen` 验证 PowerShell 链路（1920×1080 → 1280×720 / ~100KB JPEG）。
+
+### 下一步（按顺序）
+
+1. `node scripts/setup-dsh.mjs desktop` → **重启 DSH**（新 preset/MCP 只在启动时装配）；
+2. 启动 VRChat：`plugin.log` 应出现 `[vrchat] 监视器已启动` → `新会话 vrchat-...`；DSH 会话列表出现新会话；
+3. 确认 VRChat 在前台，按 P：会话里应出现一张图 + 模型对画面的描述；模型不能声称看到桌面；
+4. 关闭 VRChat：`/status` 的 `active=false`，watcher 仍 running；再启动游戏应开**新**会话；
+5. 下一步接 `DSH_vrchat_agent` 的 ASR → `POST /dsh-surfcore/vrchat-api/say`；回复先看 `/events` 或 DSH 会话。
+
+### 回滚
+
+- 只关功能：`~/.dsh/surfcore/config.json` 的 `vrchat.enabled=false` → 重启 DSH；
+- 装机回滚：恢复 `~/.dsh/profiles/<profile>/cordis.patch.yml.bak-*`，删 `mcp-vrchat` / `preset-vrchat` 行，重启；
+- 代码：revert 本批提交（含生成的 `presets/vrchat.patch.yml`）。
+
+---
+
 ## 快照：2026-11-05 17:45（向量记忆 UI / 一键启动自检 / 完整重建）
 
 ### 当前事实

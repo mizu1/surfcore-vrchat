@@ -23,8 +23,26 @@ import yaml from 'js-yaml';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, '..');
 
-/** 由桥接托管的两个 preset（顺序即 patch 层顺序）。 */
-export const PRESETS = ['qq-chat', 'qq-chat-v2'];
+/** 由桥接/插件托管的 preset（顺序即 patch 层顺序；vrchat 由插件自己的会话使用）。 */
+export const PRESETS = ['qq-chat', 'qq-chat-v2', 'vrchat'];
+
+/**
+ * 每个 preset 的安全守卫行（相对名）。守卫实现都在 plugins/surfcore/ 下，
+ * 按「bundle 包名/子路径」安装；不同 preset 用不同白名单，不能共用一份实现。
+ */
+export const PRESET_GUARDS = Object.freeze({
+  'qq-chat': 'qq-tool-restrict',
+  'qq-chat-v2': 'qq-tool-restrict',
+  vrchat: 'vrchat-tool-guard',
+});
+
+export function guardIdFor(name) {
+  return PRESET_GUARDS[name] || 'qq-tool-restrict';
+}
+
+export function guardSpecifierFor(name) {
+  return `surfcore/${guardIdFor(name)}.mjs`;
+}
 
 /** preset 行 id：与 config.id（桥接解析的 preset 名）区分开，方便在 profile patch 里按行定位。 */
 export function presetRowId(name) {
@@ -39,12 +57,15 @@ export function presetRowId(name) {
  * anchorInsertedPluginNames），走不进 preset 行的 config.plugins。因此这里用
  * `<bundle 包名>/<子路径>`：profile package.json 以 link: 依赖声明该包，
  * node_modules junction 由 setup-dsh.mjs 或 dev_heal_links 维护。
+ *
+ * 保留旧的导出名（qq 守卫）给既有测试/文档用；新代码用 guardSpecifierFor(name)。
  */
 export const GUARD_SPECIFIER = 'surfcore/qq-tool-restrict.mjs';
 
 /** 源里允许出现的相对行名 → 新机制下的等价引用。其它相对名一律报错（避免静默装不上）。 */
 const RELATIVE_ROW_REWRITES = new Map([
   ['./qq-tool-restrict.mjs', GUARD_SPECIFIER],
+  ['./vrchat-tool-guard.mjs', 'surfcore/vrchat-tool-guard.mjs'],
 ]);
 
 export const BUNDLE_DIR = path.join(REPO_ROOT, 'plugins', 'surfcore');
@@ -103,7 +124,8 @@ function normalizeRows(rows, preset) {
     return next;
   });
   const normalized = walk(rows, 'plugins');
-  for (const required of ['persona', 'qq-tool-restrict']) {
+  const guardId = guardIdFor(preset);
+  for (const required of ['persona', guardId]) {
     if (!seen.has(required)) throw new Error(`${preset}: 行列表缺少 ${required} 行（安全/人格边界不允许缺失）`);
   }
   return normalized;
@@ -133,7 +155,7 @@ export function renderPatch(name) {
     `# 本文件由 scripts/build-agent-preset-patches.mjs 生成，请勿手工编辑。`,
     `# 源：dsh/agent-presets/${name}/preset.yml + agent.cordis.yml（人格正文与工具面都在那里改）。`,
     `# 作用：把 ${name} 作为一条 @deepseek-ai/dsh-agent-preset 行插入 profile（DSH 0.1.7+ 的 preset 机制）。`,
-    `# 守卫行 qq-tool-restrict 用裸说明符 ${GUARD_SPECIFIER}：子行 name 按 profile 目录解析，`,
+    `# 守卫行 ${guardIdFor(name)} 用裸说明符 ${guardSpecifierFor(name)}：子行 name 按 profile 目录解析，`,
     `# 该包以 link: 依赖注册在 profile package.json（node_modules junction 由 setup-dsh.mjs 维护）。`,
     '',
   ].join('\n');

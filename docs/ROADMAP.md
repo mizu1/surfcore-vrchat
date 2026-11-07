@@ -54,6 +54,18 @@
 
 - 当前版本：`0.1.0`（SurfCore 合体版），目标 DSH `0.2.1-rc.2`。
 - 已完成：QQ 桥接内核、四模式、控制台十页、B站生物钟/评论/动态、双向记忆、身份对齐、语音、表情包、黑话学习、token 看板、**记忆卡（长期记忆 / 遗忘 / 容量告警）**、**每日 token 额度（QQ/B站/其他/总额，双单位，80% 每天一次）**。
+- 已完成（2026-11-08 03:20–04:10）：**VRChat 接入第一步「看见世界」**——用户要求
+  「给这个插件在 VRChat 环境也能用；第一步让它看到这个世界；每次提示词让它知道可能在 VRChat；
+  每次注入新 VRChat 进程开新对话；截图工具让 AI 自己看；VRChat 前台按 P 截图发给 AI」。
+  新 `src/vrchat-scene.js`（纯逻辑：事件解析/进程状态机/现场提示/首轮人格/路径校验/热键节流）、
+  插件 `lib/vrchat.js`（监视器/新会话/截图/热键/outbox/state）、`lib/vrchat-api.js`（本地令牌接口）、
+  `src/mcp-vrchat.js`（`vrchat_observe` / `vrchat_status`）、`runtime/vrchat-{watch,capture}.ps1`、
+  新 preset `vrchat` + `vrchat-tool-guard`（无本地工具、只允许 vrchat/只读联网）、
+  `build-agent-preset-patches.mjs` / `setup-dsh.mjs` 支持第三个 preset 与第四个 MCP；
+  桥接只在**主人私聊**注入“主人在 VRChat”提示（群聊不泄露）。
+  测试 `test-vrchat` / `test-vrchat-service` + preset 契约 + setup 幂等；`test:audit` **154/154**。
+  案例 `docs/cases/2026-11-08-vrchat-vision-step1.md`，使用说明 `docs/guides/SUBSYSTEM-VRCHAT.md`。
+  未做：真实 VRChat 端到端、语音输入/输出、chatbox/OSC、世界名解析。
 - 已完成（2026-10-26 07:10–08:05）：**全项目体检（架构 / 安全 / 残留）+ 第二轮修复**——用户要求「扫一下全局看架构是否合理、有无漏洞风险、有无残留垃圾」，
   随后要求「把问题都修了，且绝对不影响核心和语音、桌宠」。
   结论：分层合理（`src/` 纯引擎三方复用），最大单体 `src/bridge.js` 14,964 行 + 控制台 126 条路径挤在一条 if 链（**故意不动**，属会碰核心的多日重构）。

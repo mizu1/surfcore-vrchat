@@ -1,3 +1,22 @@
+## [Unreleased] - VRChat 第一步：看见世界（2026-11-08）
+
+### 新增
+
+- 新增 VRChat 接入（实验）：检测 VRChat 进程，每次新进程开一条新的 DSH 会话（`vrchat` preset）。
+- 每轮提示词注入【VRChat 现场】：PID/窗口/前台、能看什么、看不到什么、这一轮为什么被叫醒。
+- 新增 MCP 工具 `vrchat_observe`（截 VRChat 客户区返回图像）与 `vrchat_status`。
+- VRChat 在前台时按 `P`：截图 + 提示自动送进当前会话；按住/连按 1.5 秒内节流。
+- 新增本地令牌接口 `/dsh-surfcore/vrchat-api/*`：`attach` / `say` / `observe` / `hotkey` / `events` / `status`；
+  `host.json` 发现文件随 DSH 端口漂移重写。
+- 新 preset `vrchat` + `vrchat-tool-guard`：无本地工具，只允许 `mcp__vrchat__*`、只读联网与无害模型侧工具；
+  QQ 会话拿不到 vrchat 工具，VRChat 会话也拿不到 QQ 发送工具。
+- 主人在 VRChat 时，**主人 QQ 私聊**提示词会带一句场景说明（群聊不注入，避免泄露行踪）。
+- 配置新增 `vrchat` 段（默认开启；`enabled=false` 可完全关闭）。
+
+### 未做
+
+- 语音输入（ASR）、chatbox/OSC 播报、世界名解析、真实 VRChat 端到端验收。
+
 ## [0.8.9] - 2026-11-07
 
 ### 向量记忆

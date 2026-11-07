@@ -74,6 +74,8 @@ import { createPetService, detectElectronPath, installElectronRuntime, ELECTRON_
 import { createPetChatService } from './pet-chat.js';
 import { createPetPurposeService } from './pet-purpose.js';
 import { createPetApiService } from './pet-api.js';
+import { createVrchatService } from './vrchat.js';
+import { createVrchatApiService } from './vrchat-api.js';
 import { createUpdatesService, resumePendingApply } from './updates.js';
 import { BILI_WORKSPACE_TITLE, biliWorkspacePath } from './bili-workspace.js';
 import {
@@ -270,6 +272,18 @@ export function apply(ctx) {
     pluginLog,
     version: VERSION,
   });
+
+  // ── VRChat（第一步：看见世界）────────────────────────────────────────────
+  // 常驻监视 VRChat 进程/P 热键；新进程 → 新 DSH 会话（preset vrchat）；截图给 MCP 与热键。
+  // 关闭方式：~/.dsh/surfcore/config.json 的 vrchat.enabled=false（保存后重启 DSH）。
+  const vrchat = createVrchatService({
+    ctx,
+    stateDir: STATE_DIR,
+    currentDshUrl,
+    pluginLog,
+    version: VERSION,
+  });
+  const vrchatApi = createVrchatApiService({ vrchat, stateDir: STATE_DIR, pluginLog });
 
   // ── 组件更新（2026-10-26 用户要求）──────────────────────────────────────
   // 检查 SurfCore 本体 + 语音包 + 桌宠 + 未来登记的扩展：只读 git fetch，更新只允许 --ff-only。
@@ -779,6 +793,10 @@ export function apply(ctx) {
       // 组件更新：概览「更新」卡与启动弹窗都读它（检查结果是缓存的，不在这里触发网络）。
       updates: updates.status(),
       scheduler: schedulerStatus,
+      // VRChat：进程/会话/截图/热键的只读状态。失败不阻塞概览，前端看不到就只当没这段。
+      vrchat: (() => {
+        try { return vrchat.status(); } catch (error) { return { ok: false, error: String(error?.message ?? error) }; }
+      })(),
       launch: await launchStatus(),
       snowluma: {
         launcherPath: String(snow.launcherPath ?? ''),
@@ -4322,6 +4340,21 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
     },
   }));
 
+  // VRChat 注入器/排障接口：同样独立前缀 + 自己的令牌（不能用 DSH 会话 Cookie）。
+  disposers.push(ctx.webServer.register({
+    kind: 'prefix',
+    path: vrchatApi.prefix,
+    handler: async (req, res) => {
+      try {
+        const url = new URL(req.url, 'http://127.0.0.1');
+        await vrchatApi.handle(req, res, url);
+      } catch (error) {
+        pluginLog('[vrchat-api] 请求失败：', String(error?.message ?? error));
+        try { json(res, 500, { ok: false, code: 'vrchat.api-failed', error: String(error?.message ?? error), hint: '看 plugin.log 的 [vrchat] 日志' }); } catch {}
+      }
+    },
+  }));
+
   route('exact', '/dsh-surfcore/health', async (req, res) => {
     json(res, 200, { ok: true, name, version: VERSION, privacyPolicyVersion: PRIVACY_POLICY_VERSION });
   });
@@ -4332,6 +4365,9 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
   petHostTimer.unref?.();
   // 目的机制（桌宠载体）：carrier=pet 时由这里每 60 秒 tick；carrier=qq 时它自己会退出。
   try { petPurpose.start(); } catch (error) { pluginLog('[pet-purpose] 启动失败：', String(error?.message ?? error)); }
+  // VRChat：默认开启（本分支的目标场景）；关闭见 config.json 的 vrchat.enabled。
+  // 启动失败只记日志，不影响 DSH/QQ/桌宠其他功能；状态可在 /overview 的 vrchat 段看到。
+  try { vrchat.start(); } catch (error) { pluginLog('[vrchat] 启动失败：', String(error?.message ?? error)); }
 
   // 启动后异步做的事（不阻塞插件激活）
   void activateExtensions();
@@ -4358,6 +4394,7 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
     try { scheduler?.stop?.(); } catch {}
     try { updates.dispose(); } catch {}
     try { petPurpose.stop?.(); } catch {}
+    try { vrchat.dispose(); } catch {}
     if (petHostTimer) clearInterval(petHostTimer);
     try { sessionEventOff?.(); } catch {}
     try { billing.dispose(); } catch {}

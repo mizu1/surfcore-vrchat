@@ -1,0 +1,130 @@
+# VRChat 子系统（第一步：看见世界）
+
+> 状态：**实验 / 第一步**（2026-11-08）。只做“看见”：进程接入、新会话、提示词、截图。
+> 语音输入/输出、chatbox 播报、OSC 控制、世界名解析尚未接入。
+> 案例与完整逻辑：[`../cases/2026-11-08-vrchat-vision-step1.md`](../cases/2026-11-08-vrchat-vision-step1.md)。
+
+## 1. 它能做什么
+
+| 能力 | 触发 | 结果 |
+| --- | --- | --- |
+| **新进程 → 新对话** | 启动 VRChat（或插件重启后检测到已开着的进程） | 新建一条 DSH 会话 `vrchat-<角色>-<PID>-<时间>`，preset = `vrchat`；旧会话只取消在途回合，不删除 |
+| **AI 自己看** | 模型调用 `mcp__vrchat__vrchat_observe` | 截 VRChat 客户区（1280 宽 JPEG）→ 以图像块返回模型 |
+| **用户按 P 给 AI 看** | VRChat 在前台时按 `P` | 截图 + “主人按了 P”提示 → 送进当前 VRChat 会话（图文一轮） |
+| **每轮知道自己在 VRChat** | 每一轮提示词 | 注入【VRChat 现场】：PID/窗口/前台、能看什么、看不到什么、这一轮为什么被叫醒 |
+| **外部注入器** | 本地令牌接口 | `/attach` `/say` `/observe` `/hotkey` `/events` `/status` |
+
+## 2. 安装 / 生效
+
+```powershell
+cd <surfcore 仓库根>
+node scripts/setup-dsh.mjs desktop   # 4 条 MCP + 3 个 agent preset patch
+# 然后重启 DSH
+```
+
+- 新 preset（`vrchat`）和 `mcp-vrchat` **只在 DSH 启动时装配**；只改代码不重启 = 旧 schema。
+- 插件本身是通过 junction 装进 profile 的；PowerShell 脚本在 `plugins/surfcore/runtime/`，
+  发布包也已把 `runtime` 加进 `files`。
+- 不装/不玩 VRChat 的用户不受影响：没有 VRChat 进程时监视器只是空转；
+  想彻底关掉见 §5。
+
+## 3. 配置（`~/.dsh/surfcore/config.json` → `vrchat`）
+
+```json
+{
+  "vrchat": {
+    "enabled": true,
+    "autoDetect": true,
+    "newSessionPerProcess": true,
+    "noticeInPrivateChat": true,
+    "preset": "vrchat",
+    "workspaceTitle": "VRChat",
+    "replyMaxChars": 180,
+    "capture": {
+      "target": "vrchat",
+      "requireForeground": true,
+      "maxWidth": 1280,
+      "format": "jpeg",
+      "quality": 82,
+      "timeoutMs": 25000
+    },
+    "hotkey": { "enabled": true, "key": "P", "minGapMs": 1500 }
+  }
+}
+```
+
+| 键 | 说明 |
+| --- | --- |
+| `enabled` | 总开关；`false` 时不监视、不建会话（重启 DSH 生效） |
+| `autoDetect` | 是否自己找 VRChat 进程；`false` 时只等外部注入器 `/attach` |
+| `newSessionPerProcess` | 预留给后续“同一进程内换世界也换对话”，当前每 PID 一条会话 |
+| `noticeInPrivateChat` | 主人在 VRChat 时，是否给**主人 QQ 私聊**加一句场景提示（群聊永远不加） |
+| `capture.maxWidth` | 截图缩放宽度；越大越贵。1280 约 100~250KB |
+| `capture.requireForeground` | 默认 `true`：只截前台游戏窗口，避免截到别的程序 |
+| `hotkey.key` | 单字符（A-Z/0-9）；默认 `P` |
+| `hotkey.minGapMs` | 连按/按住的节流窗口 |
+
+## 4. 本地接口（给仓库外的 VRChat 注入器）
+
+发现文件：`~/.dsh/surfcore/vrchat/host.json`
+
+```json
+{
+  "version": 1,
+  "baseUrl": "http://127.0.0.1:<DSH 端口>",
+  "token": "<48 hex>",
+  "api": "/dsh-surfcore/vrchat-api",
+  "sessionId": "vrchat-...",
+  "pid": 1234,
+  "active": true,
+  "pluginVersion": "0.8.9"
+}
+```
+
+- 请求头 `x-vrchat-token: <token>`（或 `?token=`）；只接受回环 Host；POST 必须 JSON。
+- 令牌文件 `host-token` 权限 0600；DSH 端口漂移时 `host.json` 每 2 分钟重写。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/status` | 进程/会话/前台/监视器/最近错误 |
+| GET | `/events?since=N&wait=ms` | 增量取 AI 回复（默认立即返回；`wait` 最长 30s 长轮询） |
+| POST | `/attach` | `{pid, force?}`：附着进程（不同 PID = 开新对话；`force` = 同 PID 也重开） |
+| POST | `/say` | `{text}`：把一段话送进 VRChat 会话（接 ASR 时用） |
+| POST | `/observe` | `{target?, requireForeground?}`：截图 base64（MCP 也用这条） |
+| POST | `/hotkey` | `{key?}`：等价于用户按 P |
+| POST | `/reload` | 重读 `vrchat` 配置段（不重启监视器） |
+
+示例：
+
+```powershell
+$h = Get-Content "$env:USERPROFILE\.dsh\surfcore\vrchat\host.json" | ConvertFrom-Json
+$headers = @{ 'x-vrchat-token' = $h.token; 'Content-Type' = 'application/json' }
+Invoke-RestMethod -Method Post -Uri "$($h.baseUrl)$($h.api)/attach" -Headers $headers -Body '{"pid":1234}'
+Invoke-RestMethod -Uri "$($h.baseUrl)$($h.api)/events?since=0&wait=20000" -Headers @{ 'x-vrchat-token' = $h.token }
+```
+
+## 5. 关闭 / 回滚
+
+- **只关 VRChat**：`vrchat.enabled=false` → 重启 DSH。QQ/B站/桌宠不受影响。
+- **连 preset/MCP 一起撤**：把 profile 的 `cordis.patch.yml` 恢复到
+  `~/.dsh/profiles/<profile>/cordis.patch.yml.bak-*`，或删掉 `mcp-vrchat` / `preset-vrchat` 行，重启。
+- **删运行态**：`~/.dsh/surfcore/vrchat/`（截图、outbox、host、state）可整目录删；不碰角色/记忆/QQ 配置。
+
+## 6. 排障
+
+| 现象 | 先看 | 常见原因 |
+| --- | --- | --- |
+| 启动 VRChat 没有新会话 | `plugin.log` 的 `[vrchat]`；`/status` 的 `watcher`/`lastError` | `vrchat.enabled=false`、preset 没装（`vrchat.preset-missing`）、DSH 没重启 |
+| AI 说“看不了” | 工具返回的 `code` | `vrchat.not-foreground`（切回游戏）、`vrchat.minimized`、游戏没启动 |
+| 按 P 没反应 | 监视器是否 running；热键是否被改 | 游戏不在前台、按太快被 1.5s 节流、VRChat 自己占用了 P |
+| 截图全黑/错位 | 手工跑 capture 脚本（`-Target screen`） | 多屏/DPI/游戏用了独占全屏；先把 VRChat 改成窗口/无边框 |
+| DSH 里会话一条条变多 | 正常（每个进程一条） | 旧会话可在 DSH 归档；`newSessionPerProcess` 目前只按 PID |
+| 想看 AI 说了什么 | `/events` 或直接打开那条 DSH 会话 | 本步还没写回 chatbox/OSC |
+
+## 7. 安全边界
+
+- VRChat preset **没有本地工具**（shell/文件/子代理/开发注入全部隐藏 + 执行期拒绝）。
+- **VRChat 会话拿不到 QQ 发送工具**；QQ 会话也拿不到 `mcp__vrchat__*`（两套守卫互不放行）。
+- 跨平台提示只给**主人私聊**；群聊不注入主人的行踪。
+- 截图只认 `~/.dsh/surfcore/vrchat/shots` 下的文件，≤8MB；脚本返回别处路径会被拒绝。
+- `P` 截图只在监视器确认 VRChat 前台时触发；工具默认也要求前台。

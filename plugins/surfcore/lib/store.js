@@ -138,6 +138,27 @@ export const DEFAULT_UNIFIED = {
   },
   // 向量记忆（独立存储）：与 memoryCard 并列，各自有开关；memory.mode 决定读哪套。
   vectorMemory: { ...DEFAULT_VECTOR_MEMORY_CONFIG, packLinks: { ...DEFAULT_VECTOR_MEMORY_CONFIG.packLinks } },
+  // VRChat（2026-11-08 第一步：看见世界）。
+  // 只放「怎么接入」，不放人设/规则：人格与规则在 dsh/agent-presets/vrchat/。
+  // 关闭后不再监视进程、不建会话；已存在的会话仍留在 DSH 里可回看。
+  vrchat: {
+    enabled: true,
+    autoDetect: true,
+    newSessionPerProcess: true,
+    noticeInPrivateChat: true,
+    preset: 'vrchat',
+    workspaceTitle: 'VRChat',
+    replyMaxChars: 180,
+    capture: {
+      target: 'vrchat',
+      requireForeground: true,
+      maxWidth: 1280,
+      format: 'jpeg',
+      quality: 82,
+      timeoutMs: 25000,
+    },
+    hotkey: { enabled: true, key: 'P', minGapMs: 1500 },
+  },
   extensions: { enabled: true, disabled: [] },
   platforms: {
     enabled: ['qq', 'bili'],
