@@ -26,9 +26,23 @@ node scripts/setup-dsh.mjs desktop   # 4 条 MCP + 3 个 agent preset patch
 - 插件本身是通过 junction 装进 profile 的；PowerShell 脚本在 `plugins/surfcore/runtime/`，
   发布包也已把 `runtime` 加进 `files`。
 - 不装/不玩 VRChat 的用户不受影响：没有 VRChat 进程时监视器只是空转；
-  想彻底关掉见 §5。
+  想彻底关掉见 §6。
 
-## 3. 配置（`~/.dsh/surfcore/config.json` → `vrchat`）
+## 3. 设置页「VRChat」标签
+
+DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
+
+| 区域 | 内容 |
+| --- | --- |
+| 运行状态 | 接入开关、游戏 PID/前台、当前会话、监视器、热键、截图参数、最近错误 |
+| 操作 | **测试截图**（页内预览）、**开新对话**（同一进程强制换会话）、**重启监视器**（改热键后用）、**打开截图目录** |
+| 接入设置 | 启用接入 / 自动检测（带「重启」badge）、P 热键开关/单字符键/节流、截图目标/宽度/格式/质量/要求前台、回复上限、主人私聊提示、只读 preset |
+| 失败显示 | 截图失败会显示 `code + error + 下一步`；不会只写 console |
+
+- `enabled` / `autoDetect` 改完需要**重启 DSH**；热键 key 改完点「重启监视器」；截图/回复/提示参数 5 秒内热生效。
+- 设置页保存走 DSH 会话 Cookie 的 `/dsh-surfcore/api/vrchat/*`；外部注入器仍用 `/dsh-surfcore/vrchat-api/*`（令牌口），两套不混用。
+
+## 4. 配置（`~/.dsh/surfcore/config.json` → `vrchat`）
 
 ```json
 {
@@ -68,7 +82,7 @@ node scripts/setup-dsh.mjs desktop   # 4 条 MCP + 3 个 agent preset patch
 > 所以按 P 不会同时打开 VRChat 的表情菜单/其它 P 键功能；离开游戏立刻注销，其它程序里打 P 正常。
 > 代价：VRChat 前台时不能往它的文本框里打字母 P。要保留打字就改 `hotkey.key`（例如 `F9`）。
 
-## 4. 本地接口（给仓库外的 VRChat 注入器）
+## 5. 本地接口（给仓库外的 VRChat 注入器）
 
 发现文件：`~/.dsh/surfcore/vrchat/host.json`
 
@@ -107,14 +121,14 @@ Invoke-RestMethod -Method Post -Uri "$($h.baseUrl)$($h.api)/attach" -Headers $he
 Invoke-RestMethod -Uri "$($h.baseUrl)$($h.api)/events?since=0&wait=20000" -Headers @{ 'x-vrchat-token' = $h.token }
 ```
 
-## 5. 关闭 / 回滚
+## 6. 关闭 / 回滚
 
 - **只关 VRChat**：`vrchat.enabled=false` → 重启 DSH。QQ/B站/桌宠不受影响。
 - **连 preset/MCP 一起撤**：把 profile 的 `cordis.patch.yml` 恢复到
   `~/.dsh/profiles/<profile>/cordis.patch.yml.bak-*`，或删掉 `mcp-vrchat` / `preset-vrchat` 行，重启。
 - **删运行态**：`~/.dsh/surfcore/vrchat/`（截图、outbox、host、state）可整目录删；不碰角色/记忆/QQ 配置。
 
-## 6. 排障
+## 7. 排障
 
 | 现象 | 先看 | 常见原因 |
 | --- | --- | --- |
@@ -125,7 +139,7 @@ Invoke-RestMethod -Uri "$($h.baseUrl)$($h.api)/events?since=0&wait=20000" -Heade
 | DSH 里会话一条条变多 | 正常（每个进程一条） | 旧会话可在 DSH 归档；`newSessionPerProcess` 目前只按 PID |
 | 想看 AI 说了什么 | `/events` 或直接打开那条 DSH 会话 | 本步还没写回 chatbox/OSC |
 
-## 7. 安全边界
+## 8. 安全边界
 
 - VRChat preset **没有本地工具**（shell/文件/子代理/开发注入全部隐藏 + 执行期拒绝）。
 - **VRChat 会话拿不到 QQ 发送工具**；QQ 会话也拿不到 `mcp__vrchat__*`（两套守卫互不放行）。

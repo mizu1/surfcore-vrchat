@@ -77,7 +77,7 @@ SurfCore 让一个 **DeepSeek Harness（DSH）agent** 活在一个真实的人�
 
 ```
 ┌───────────────────────────────────────────────────────────────────────┐
-│ 表现层    plugins/surfcore/lib/client.js（设置页 14 个标签）           │
+│ 表现层    plugins/surfcore/lib/client.js（设置页 15 个标签）           │
 │           public/console.html（桥接控制台 10 个页面）                  │
 ├───────────────────────────────────────────────────────────────────────┤
 │ 宿主装配  plugins/surfcore/lib/index.js（服务 + API + 生命周期）        │
@@ -320,7 +320,7 @@ QQ 仍读仓库根的 `config.json`，B站 仍读自己的配置，插件只是�
 | 核心引擎逐个（记忆/人格/目的/收尾/额度/计价） | [MODULE-CORE-A.md](MODULE-CORE-A.md) |
 | 核心引擎逐个（B站/内容处理/接入层/语音内核） | [MODULE-CORE-B.md](MODULE-CORE-B.md) |
 | 插件宿主（服务、调度、扩展、配置模型） | [MODULE-PLUGIN.md](MODULE-PLUGIN.md) |
-| 两套界面：设置页 14 个标签 + 控制台 10 个页面 | [UI-AND-CONSOLE.md](UI-AND-CONSOLE.md) |
+| 两套界面：设置页 15 个标签 + 控制台 10 个页面 | [UI-AND-CONSOLE.md](UI-AND-CONSOLE.md) |
 | 语音全链路 | [SUBSYSTEM-VOICE.md](SUBSYSTEM-VOICE.md) |
 | 桌宠全链路 | [SUBSYSTEM-PET.md](SUBSYSTEM-PET.md) |
 | B站 子系统（34 个命令 / 生物钟 / 鱼群） | [SUBSYSTEM-BILI.md](SUBSYSTEM-BILI.md) |

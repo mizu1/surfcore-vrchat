@@ -2,7 +2,7 @@
           rfcore —— 客户端半边：DSH 设置里的「SurfCore」窗口。
  *
  * 这是合体后唯一的设置入口。它按标签页装下：
- *   概览 / 角色 / QQ / 语音 / 桌宠 / B站 / Token 额度 / 观看历史 / 记忆 / 对齐 / 扩展 / 全部参数 / 诊断
+ *   概览 / 角色 / QQ / 语音 / 桌宠 / VRChat / B站 / Token 额度 / 观看历史 / 记忆 / 对齐 / 扩展 / 全部参数 / 诊断
  *
  * 数据流：本组件 ⇄ /dsh-surfcore/api/*（同源 fetch）⇄ 原生配置文件。
  * 不制造第二份配置：QQ 仍写 <surfcore>/config.json，B站仍写
@@ -7828,6 +7828,130 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
         err ? h("div", { className: "qbw-err", style: { marginTop: "8px" } }, err) : null);
     }
 
+    // ── VRChat（2026-11-08：看见世界）────────────────────────────────────────
+    // 只做“接入/看状态/测试截图/换新对话”；人设和说话规则在 dsh/agent-presets/vrchat/，
+    // 不放在这里，避免用户以为改设置页就能改人设。
+    function VrchatTab({ unified, setUnified, overview, toast }) {
+      useStyleOnce();
+      const [st, setSt] = useState(null);
+      const [shot, setShot] = useState(null);
+      const [err, setErr] = useState("");
+      const [busy, setBusy] = useState("");
+      const cfg = unified?.vrchat && typeof unified.vrchat === "object" ? unified.vrchat : {};
+      const capture = cfg.capture && typeof cfg.capture === "object" ? cfg.capture : {};
+      const hotkey = cfg.hotkey && typeof cfg.hotkey === "object" ? cfg.hotkey : {};
+      const status = st ?? overview?.vrchat ?? {};
+      const watcher = status.watcher && typeof status.watcher === "object" ? status.watcher : {};
+      const pathOf = (path) => (Array.isArray(path) ? path : String(path).split("."));
+      const getV = (path) => pathOf(path).reduce((o, k) => (o == null ? undefined : o[k]), cfg);
+      const setV = (path, value) => setUnified?.(["vrchat", ...pathOf(path)], value);
+
+      const read = useCallback(async () => {
+        try { const r = await api("/vrchat/status"); setSt(r); setErr(""); }
+        catch (e) { setErr(e.message); }
+      }, []);
+      useEffect(() => {
+        read();
+        const timer = setInterval(read, 3000);
+        return () => clearInterval(timer);
+      }, [read]);
+
+      const act = async (key, fn, okText) => {
+        setBusy(key);
+        setErr("");
+        try {
+          const r = await fn();
+          if (r && r.ok === false) {
+            setErr(`${r.error || "操作失败"}${r.code ? `（${r.code}）` : ""}${r.hint ? `\n下一步：${r.hint}` : ""}`);
+            return null;
+          }
+          if (okText) toast?.(okText);
+          await read();
+          return r;
+        } catch (e) {
+          setErr(`${e.message}${e.code ? `（${e.code}）` : ""}${e.hint ? `\n下一步：${e.hint}` : ""}`);
+          return null;
+        } finally { setBusy(""); }
+      };
+
+      const testShot = () => act("shot", async () => {
+        const r = await api("/vrchat/observe", {
+          method: "POST",
+          body: { target: capture.target || "vrchat", requireForeground: capture.requireForeground !== false },
+        });
+        if (r?.ok && r.image?.data) {
+          setShot({ src: `data:${r.image.mimeType};base64,${r.image.data}`, meta: r.meta || {} });
+        }
+        return r;
+      }, "✓ 截图成功");
+      const newSession = () => act("attach", () => api("/vrchat/attach", { method: "POST", body: { force: true } }), "✓ 已开新对话");
+      const restartWatcher = () => act("watcher", () => api("/vrchat/restart-watcher", { method: "POST", body: {} }), "✓ 监视器已重启");
+      const openShots = () => act("open", () => api("/vrchat/open-shots", { method: "POST", body: {} }), "✓ 已打开截图目录");
+
+      const kv = (key, value) => h("div", { className: "qbw-kv", key }, h("span", null, key), h("span", null, value));
+      const field = (label, hint, path, extra = {}) => h(Field, {
+        f: { label, hint, ...extra },
+        value: getV(path),
+        onChange: (value) => setV(path, value),
+      });
+
+      const enabled = cfg.enabled !== false;
+      const active = status.active === true;
+      return h("div", null,
+        h("div", { className: "qbw-infobox" },
+          "VRChat 是独立场景：检测到新进程会自动开一条 DSH 会话；每次新进程 = 新对话。",
+          "AI 只能通过 vrchat_observe 看游戏窗口，看不到桌面；你按 P 可以把眼前画面直接递给她。"),
+        h("div", { className: "qbw-card" },
+          h("h4", null, "运行状态",
+            h("span", { className: "qbw-badge " + (active ? "ok" : enabled ? "warn" : "bad") }, active ? "游戏运行中" : enabled ? "等待游戏" : "已关闭")),
+          kv("接入", enabled ? "已开启" : "已关闭（重启 DSH 生效）"),
+          kv("游戏", active ? `PID ${status.pid || "—"} · ${status.foreground ? "前台" : "后台"}` : "未检测到 VRChat 进程"),
+          kv("当前会话", status.sessionId ? h("code", { className: "qbw-code" }, status.sessionId) : "尚未建立"),
+          kv("监视器", watcher.running ? `运行中${Number(watcher.restarts) ? ` · 重启 ${watcher.restarts} 次` : ""}` : `未启动${watcher.lastError ? `：${watcher.lastError}` : ""}`),
+          kv("热键", `${hotkey.key || "P"}${hotkey.enabled === false ? "（已关）" : " · 仅在游戏前台注册/截获"}`),
+          kv("截图", `${capture.maxWidth || 1280}px · ${capture.format || "jpeg"} · 质量 ${capture.quality || 82}`),
+          status.lastError ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, status.lastError) : null,
+          h("div", { className: "qbw-actions" },
+            h(Btn, { disabled: !!busy || !enabled, onClick: testShot, title: "使用已保存的截图参数；改了参数先点底部保存" }, busy === "shot" ? "截图中…" : "测试截图"),
+            h(Btn, { kind: "qbw-btn2", disabled: !!busy || !active, onClick: newSession }, busy === "attach" ? "创建中…" : "开新对话"),
+            h(Btn, { kind: "qbw-btn2", disabled: !!busy, onClick: restartWatcher }, busy === "watcher" ? "重启中…" : "重启监视器"),
+            h(Btn, { kind: "qbw-btn2", disabled: !!busy, onClick: openShots }, "打开截图目录")),
+          shot ? h("div", { style: { marginTop: "10px" } },
+            h("img", {
+              src: shot.src,
+              alt: "VRChat 截图预览",
+              style: { maxWidth: "100%", maxHeight: "360px", borderRadius: "8px", border: "1px solid var(--qbw-line)", display: "block" },
+            }),
+            h("div", { className: "qbw-hint", style: { marginTop: "4px" } },
+              `${shot.meta.width || "?"}×${shot.meta.height || "?"} · ${fmtBytes(shot.meta.bytes || 0)} · ${shot.meta.foreground === false ? "后台截图" : "前台"}${shot.meta.pid ? ` · PID ${shot.meta.pid}` : ""}`)) : null),
+        h("div", { className: "qbw-card", style: { marginTop: "10px" } },
+          h("h4", null, "接入设置"),
+          h("p", null, "改完点底部「保存」。enabled / autoDetect 需要重启 DSH；热键 key 改完点上方「重启监视器」；其余参数下一张截图/下一轮生效。"),
+          field("启用 VRChat 接入", "关闭后不再监视进程、不建会话。重启 DSH 生效", ["enabled"], { kind: "switch", badge: "重启" }),
+          field("自动检测 VRChat 进程", "关闭后只等外部注入器调用 /attach。重启 DSH 生效", ["autoDetect"], { kind: "switch", badge: "重启" }),
+          h("div", { className: "qbw-group" }, "热键与截图"),
+          field("启用 P 热键", "只在 VRChat 前台时注册；离开游戏立即注销", ["hotkey", "enabled"], { kind: "switch" }),
+          h(Row, { label: "热键", hint: "单字符 A-Z/0-9。VRChat 前台时会被截获，所以不能在该窗口文本框里打这个字母；要打字就改成 F9 等" },
+            h("input", {
+              className: "qbw-input",
+              maxLength: 1,
+              value: hotkey.key || "P",
+              onChange: (e) => setV(["hotkey", "key"], String(e.target.value || "").trim().toUpperCase().slice(0, 1) || "P"),
+            })),
+          field("连按节流（毫秒）", "默认 1500；按住 P 的自动重复不会连拍", ["hotkey", "minGapMs"], { kind: "number", min: 300, max: 10000, step: 100 }),
+          field("截图目标", "默认只截 VRChat 游戏窗口；整个桌面只在调试时用", ["capture", "target"], { kind: "select", options: [["vrchat", "VRChat 游戏窗口"], ["screen", "整个桌面"]] }),
+          field("截图宽度", "默认 1280；越大越清晰也越费 token", ["capture", "maxWidth"], { kind: "number", min: 320, max: 3840, step: 40 }),
+          field("截图格式", "jpeg 体积小；png 更清晰但更贵", ["capture", "format"], { kind: "select", options: [["jpeg", "JPEG"], ["png", "PNG"]] }),
+          field("JPEG 质量", "默认 82；只在 jpeg 下有效", ["capture", "quality"], { kind: "number", min: 30, max: 95, step: 1 }),
+          field("要求游戏在前台", "默认开；后台截图会失败（而不是截到别的窗口）", ["capture", "requireForeground"], { kind: "switch" }),
+          h("div", { className: "qbw-group" }, "说话与隐私"),
+          field("单条回复上限（字）", "默认 180；会念出来的场景要短", ["replyMaxChars"], { kind: "number", min: 20, max: 600, step: 10 }),
+          field("主人私聊提示", "主人在 VRChat 时，QQ 主人私聊提示词带一句场景说明；群聊永远不加", ["noticeInPrivateChat"], { kind: "switch" }),
+          h(Row, { label: "会话预设", hint: "插件自动创建会话时使用；改了 preset 名要确保 DSH 里存在" },
+            h("code", { className: "qbw-code" }, cfg.preset || "vrchat"))),
+        err ? h("div", { className: "qbw-err", style: { marginTop: "8px", whiteSpace: "pre-wrap" } }, err) : null);
+    }
+
     // ── 主组件 ──────────────────────────────────────────────────────────────
     const TABS = [
       ["overview", "概览"],
@@ -7836,6 +7960,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
       ["qq", "QQ"],
       ["voice", "语音"],
       ["pet", "桌宠"],
+      ["vrchat", "VRChat"],
       ["bili", "B站"],
       ["tokens", "Token 额度"],
       ["watch", "观看历史"],
@@ -8133,6 +8258,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
         if (tab === "watch") return h(WatchTab, { busy, setBusy, toast: notify, goTab: setTab });
         if (tab === "voice") return h(VoiceTab, { toast: notify, qq: normalizedQq, setQq: setQqPath, onSave: save, busy, onResource: () => setResourceOpen(true) });
         if (tab === "pet") return h(PetTab, { toast: notify, unified, setUnified: setUnifiedPath });
+        if (tab === "vrchat") return h(VrchatTab, { toast: notify, unified, setUnified: setUnifiedPath, overview });
         if (tab === "memory") return h(MemoryTab, { qq: normalizedQq, unified, setUnified: setUnifiedPath, overview, busy, setBusy, toast: notify, reload, onResource: () => setResourceOpen(true) });
         if (tab === "align") return h(AlignTab, { busy, setBusy, toast: notify, reload });
       if (tab === "extensions") return h(ExtensionsTab, { busy, setBusy, toast: notify, reload });
@@ -8149,8 +8275,9 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
             h("span", { className: "qbw-dots" },
               h(StatusDot, { ok: qqStart && bridge.running && bridge.ok, warn: qqStart && bridge.running && !bridge.ok }, qqStart ? "QQ" : "QQ 关"),
               h(StatusDot, { ok: biliStart && Boolean(biliStatus.available), warn: biliStart && Boolean(biliStatus.enabled) }, biliStart ? "B站" : "B站 关"),
-              h(StatusDot, { ok: biliStart && overview?.scheduler?.running }, biliStart ? "生物钟" : "生物钟关"))),
-          h("p", { className: "qbw-sub" }, "SurfCore 一个窗口管两边：QQ 的桥接与参数、B站养鱼参数、记忆卡、双向脱敏记忆、身份对齐，以及后续扩展接口。"),
+              h(StatusDot, { ok: biliStart && overview?.scheduler?.running }, biliStart ? "生物钟" : "生物钟关"),
+              h(StatusDot, { ok: overview?.vrchat?.active === true, warn: overview?.vrchat?.enabled !== false }, overview?.vrchat?.active ? "VRChat" : "VRChat 待机"))),
+          h("p", { className: "qbw-sub" }, "SurfCore 一个窗口管全部：QQ 桥接与参数、B站养鱼、桌宠、VRChat 看世界、记忆卡、双向脱敏记忆、身份对齐，以及扩展接口。"),
           h("div", { className: "qbw-actions", style: { marginTop: "10px" } },
             h(Btn, { kind: "qbw-btn2", onClick: () => setResourceOpen(true) }, "获取网盘资源（语音、向量记忆模型）"))),
         h("div", { className: "qbw-tabs" }, TABS.map(([id, label]) => h("button", {

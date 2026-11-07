@@ -112,6 +112,9 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   const outboxFile = path.join(root, 'outbox.jsonl');
 
   let config = normalizeVrchatConfig(readUnified().config?.vrchat);
+  // 设置页保存的是 unified config；VRChat 段里除 enabled/autoDetect 外的参数
+  // 允许在运行中热生效（截图/热键节流/回复长度）。每 5 秒最多读一次盘。
+  let lastConfigReadAt = 0;
   const tracker = createVrchatProcessTracker();
   let state = {
     version: 1,
@@ -237,7 +240,14 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   // ── 配置 / 角色 / 记忆 ──────────────────────────────────────────────────
   function reloadConfig() {
     config = normalizeVrchatConfig(readUnified().config?.vrchat);
+    lastConfigReadAt = Date.now();
     return config;
+  }
+
+  /** 热路径：最多每 5 秒重读一次，避免每张截图/每次按键都读盘。 */
+  function maybeReloadConfig() {
+    if (Date.now() - lastConfigReadAt < 5000) return config;
+    try { return reloadConfig(); } catch { return config; }
   }
 
   function ownerInfo() {
@@ -437,6 +447,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   function sendPromptNow(opts = {}) {
     const run = async () => {
       if (!sessionId) throw codedError('vrchat.no-session', '还没有 VRChat 会话', '先启动 VRChat，或调用 /attach 附着进程');
+      const cfg = maybeReloadConfig();
       const ctl = controller();
       if (!ctl?.prompt) throw codedError('vrchat.session-unavailable', 'DSH 会话服务不可用', '重启 DSH 后重试');
       const snapshot = tracker.snapshot();
@@ -533,23 +544,25 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   // ── 截图 ────────────────────────────────────────────────────────────────
-  function capture({ target = config.capture.target, requireForeground = config.capture.requireForeground } = {}) {
-    const cleanTarget = target === 'screen' ? 'screen' : 'vrchat';
+  function capture({ target, requireForeground } = {}) {
+    const cfg = maybeReloadConfig();
+    const cleanTarget = (target ?? cfg.capture.target) === 'screen' ? 'screen' : 'vrchat';
+    const needForeground = requireForeground === undefined ? cfg.capture.requireForeground : requireForeground === true;
     ensureDirs();
     const args = [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
       '-File', CAPTURE_SCRIPT,
       '-Target', cleanTarget,
       '-OutDir', shotsDir,
-      '-MaxWidth', String(config.capture.maxWidth),
-      '-Format', config.capture.format,
-      '-Quality', String(config.capture.quality),
+      '-MaxWidth', String(cfg.capture.maxWidth),
+      '-Format', cfg.capture.format,
+      '-Quality', String(cfg.capture.quality),
     ];
-    if (requireForeground && cleanTarget === 'vrchat') args.push('-RequireForeground');
+    if (needForeground && cleanTarget === 'vrchat') args.push('-RequireForeground');
     return new Promise((resolve, reject) => {
       execFile(POWERSHELL, args, {
         windowsHide: true,
-        timeout: config.capture.timeoutMs,
+        timeout: cfg.capture.timeoutMs,
         maxBuffer: 4 * 1024 * 1024,
         encoding: 'utf8',
       }, (error, stdout, stderr) => {
@@ -626,6 +639,11 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
 
   // ── 进程 / 热键 ─────────────────────────────────────────────────────────
   async function handleProcessStart(pid, kind, retried = false) {
+    maybeReloadConfig();
+    if (!config.enabled) {
+      pluginLog('[vrchat] 检测到 VRChat 进程，但接入已关闭（vrchat.enabled=false），不建会话');
+      return;
+    }
     const snapshot = tracker.snapshot();
     setState({
       active: true,
@@ -666,6 +684,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   async function handleHotkey(key = config.hotkey.key) {
+    maybeReloadConfig();
     if (!config.enabled) return disabledResult();
     const pressedAt = Date.now();
     if (!shouldAcceptHotkey(lastHotkeyAt, pressedAt, config.hotkey.minGapMs)) return { ok: true, skipped: 'throttled' };
@@ -818,6 +837,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   function status() {
+    try { maybeReloadConfig(); } catch {}
     return summarizeVrchatStatus({
       config,
       state: { ...state, active: state.active === true, foreground: state.foreground === true },
@@ -829,6 +849,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   async function attach({ pid = 0, force = false } = {}) {
+    maybeReloadConfig();
     if (!config.enabled) return disabledResult();
     const targetPid = Number(pid) || 0;
     const snapshot = tracker.snapshot();
@@ -860,6 +881,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   async function say(text) {
+    maybeReloadConfig();
     if (!config.enabled) return disabledResult();
     const body = String(text ?? '').trim();
     if (!body) return { ok: false, code: 'vrchat.empty-text', error: '文本为空', hint: '传一段非空文本再试' };
@@ -870,7 +892,8 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     return { ok: true, ...result };
   }
 
-  async function observe({ target = config.capture.target, requireForeground = config.capture.requireForeground } = {}) {
+  async function observe({ target, requireForeground } = {}) {
+    maybeReloadConfig();
     if (!config.enabled) return disabledResult();
     const shot = await capture({ target, requireForeground });
     return { ok: true, image: { mimeType: shot.mimeType, data: shot.base64 }, meta: { width: shot.width, height: shot.height, bytes: shot.bytes, pid: shot.pid, foreground: shot.foreground } };

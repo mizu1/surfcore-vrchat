@@ -192,8 +192,22 @@ console.log('## 8. preset / 守卫 / patch / setup');
   }
 }
 
-console.log('## 9. 桥接接线（静态）与 PowerShell 脚本');
+console.log('## 8.5 设置页 VRChat 标签');
 {
+  const client = fs.readFileSync(path.join(ROOT, 'plugins', 'surfcore', 'lib', 'client.js'), 'utf8');
+  ok(client.includes('function VrchatTab'), '设置页有独立的 VrchatTab');
+  ok(client.includes('["vrchat", "VRChat"]'), '标签栏注册了 VRChat');
+  ok(client.includes('h(VrchatTab, { toast: notify'), '主组件渲染 VrchatTab，并传 notify 函数（不是字符串）');
+  for (const route of ['/vrchat/status', '/vrchat/observe', '/vrchat/attach', '/vrchat/restart-watcher', '/vrchat/open-shots']) {
+    ok(client.includes(route), `前端调用 ${route}`);
+  }
+  const index = fs.readFileSync(path.join(ROOT, 'plugins', 'surfcore', 'lib', 'index.js'), 'utf8');
+  ok(index.includes('function handleVrchat'), '宿主有 handleVrchat');
+  ok(index.includes('${API_PREFIX}/vrchat'), '宿主注册 /api/vrchat 路由');
+  ok(index.includes("suffix === '/observe'") && index.includes("suffix === '/restart-watcher'") && index.includes("suffix === '/open-shots'"), '截图/重启监视器/打开截图目录接口存在');
+}
+
+console.log('## 9. 桥接接线（静态）与 PowerShell 脚本');{
   const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
   ok(bridge.includes('buildVrchatCrossPlatformNotice'), '桥接引用场景提示实现');
   ok(bridge.includes('withVrchatContext'), '桥接有 VRChat 上下文函数');

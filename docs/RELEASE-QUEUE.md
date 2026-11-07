@@ -31,6 +31,8 @@
 - preset：`dsh/agent-presets/vrchat/` + `plugins/surfcore/vrchat-tool-guard.mjs` + 生成物 `presets/vrchat.patch.yml`；
   `scripts/build-agent-preset-patches.mjs` 支持每个 preset 不同守卫。
 - 桥接：`src/bridge.js` 只在**主人私聊**注入“主人在 VRChat”提示（群聊不注入）。
+- 设置页：新增独立「VRChat」标签（`VrchatTab`，排在桌宠后）：运行状态、测试截图预览、开新对话、
+  重启监视器、打开截图目录、接入/热键/截图/隐私参数；宿主新增 `/dsh-surfcore/api/vrchat/*`。
 - 文档：`docs/cases/2026-11-08-vrchat-vision-step1.md`、`docs/guides/SUBSYSTEM-VRCHAT.md`；
   README/CHANGELOG/ROADMAP/HANDOFF/FOLDER_MAP/索引同步。
 

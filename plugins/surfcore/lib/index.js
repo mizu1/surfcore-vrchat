@@ -2849,6 +2849,71 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
     });
   }
 
+  // ── VRChat 设置页 API（2026-11-08）────────────────────────────────────────
+  // 设置页走 DSH 会话 Cookie；这里只暴露“看状态 / 点一下截图 / 换新对话 / 重启监视器”，
+  // 真正的令牌接口在 /dsh-surfcore/vrchat-api（给仓库外注入器与 MCP 用），两者不混用。
+  async function handleVrchat(req, res, url) {
+    const suffix = url.pathname.slice(`${API_PREFIX}/vrchat`.length) || '/status';
+    const method = String(req.method || 'GET').toUpperCase();
+    try {
+      if (suffix === '/status' && method === 'GET') {
+        json(res, 200, { ...vrchat.status(), serverTime: Date.now() });
+        return;
+      }
+      if (method !== 'POST') {
+        json(res, 405, { ok: false, code: 'vrchat.method-not-allowed', error: '只支持 POST', hint: '刷新页面后重试' });
+        return;
+      }
+      let body = {};
+      try { body = JSON.parse((await readBody(req)) || '{}'); } catch {
+        json(res, 400, { ok: false, code: 'vrchat.bad-json', error: '请求体不是合法 JSON', hint: '刷新页面后重试' });
+        return;
+      }
+      if (suffix === '/observe') {
+        try {
+          const result = await vrchat.observe({
+            target: body.target,
+            requireForeground: body.requireForeground === undefined ? undefined : body.requireForeground === true,
+          });
+          json(res, 200, { ...result, serverTime: Date.now() });
+        } catch (error) {
+          // 截图失败是业务结果（不在游戏前台/窗口最小化），用 200 + ok:false 让前端展示 code/hint。
+          json(res, 200, {
+            ok: false,
+            code: String(error?.code || 'vrchat.capture-failed'),
+            error: String(error?.message ?? error).slice(0, 300),
+            hint: String(error?.hint || '切到 VRChat 窗口后重试；还失败就看 plugin.log 的 [vrchat] 日志'),
+          });
+        }
+        return;
+      }
+      if (suffix === '/attach') {
+        const result = await vrchat.attach({ force: true });
+        json(res, result.ok === false ? 409 : 200, result);
+        return;
+      }
+      if (suffix === '/restart-watcher') {
+        vrchat.reloadConfig();
+        json(res, 200, { ok: true, ...vrchat.restartWatcher(), serverTime: Date.now() });
+        return;
+      }
+      if (suffix === '/open-shots') {
+        try { fs.mkdirSync(vrchat.shotsDir, { recursive: true }); } catch {}
+        execFile('explorer.exe', [vrchat.shotsDir], { windowsHide: true }, () => {});
+        json(res, 200, { ok: true, path: vrchat.shotsDir });
+        return;
+      }
+      json(res, 404, { ok: false, code: 'vrchat.unknown-route', error: `未知 VRChat 设置接口：${suffix}`, hint: '刷新页面后重试' });
+    } catch (error) {
+      json(res, 500, {
+        ok: false,
+        code: String(error?.code || 'vrchat.api-failed'),
+        error: String(error?.message ?? error).slice(0, 300),
+        hint: String(error?.hint || '看 ~/.dsh/surfcore/plugin.log 的 [vrchat] 日志'),
+      });
+    }
+  }
+
   async function handlePet(req, res, url) {
     const suffix = url.pathname.slice(`${API_PREFIX}/pet`.length) || '/status';
     const method = String(req.method || 'GET').toUpperCase();
@@ -4285,6 +4350,7 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
     if (pathname.startsWith(`${API_PREFIX}/purpose`)) { await handlePurpose(req, res, url); return; }
     if (pathname.startsWith(`${API_PREFIX}/voice`)) { await handleVoice(req, res, url); return; }
     if (pathname.startsWith(`${API_PREFIX}/pet`)) { await handlePet(req, res, url); return; }
+    if (pathname.startsWith(`${API_PREFIX}/vrchat`)) { await handleVrchat(req, res, url); return; }
 
     if (pathname === `${API_PREFIX}/token-budget`) { await handleTokenBudget(req, res, url); return; }
     if (pathname === `${API_PREFIX}/updates`) { await handleUpdates(req, res); return; }
