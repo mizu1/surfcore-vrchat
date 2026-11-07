@@ -14,6 +14,60 @@
 
 ## 待发布
 
+### 批次 2026-11-08 04:10 · VRChat 第一步：看见世界（实验）
+<!-- release-batch: start=2026-11-08T03:20+08:00 end=2026-11-08T04:10+08:00 commits=4ace8bc -->
+
+**覆盖提交**：`4ace8bc`（分支 `feat/vrchat-vision`，基于 `main` @ `0ce8580`；未合 dev/main）
+**建议**：**0.9.0（minor，实验功能）**——新增平台与会话类型；不改现有 QQ/B站/桌宠行为。
+**改动层级**：实现层 + 新接口（新 MCP、新 preset、新 unified 配置段 `vrchat`、新本地 API）；现有接口向后兼容。
+
+**改了什么**：
+- 插件：`lib/vrchat.js`（进程监视/新会话/截图/P 热键/outbox/state）、`lib/vrchat-api.js`（本地令牌接口）；
+  `lib/index.js` 接线 + overview 增加 `vrchat` 只读段；`lib/store.js` 增加默认配置。
+- 纯逻辑：`src/vrchat-scene.js`（事件解析/状态机/现场提示/首轮人格/路径/节流）。
+- PowerShell：`plugins/surfcore/runtime/vrchat-watch.ps1`、`vrchat-capture.ps1`（均 UTF-8 BOM）。
+- MCP：`src/mcp-vrchat.js`（`vrchat_observe` / `vrchat_status`）；`scripts/setup-dsh.mjs` 挂第 4 个 MCP。
+- preset：`dsh/agent-presets/vrchat/` + `plugins/surfcore/vrchat-tool-guard.mjs` + 生成物 `presets/vrchat.patch.yml`；
+  `scripts/build-agent-preset-patches.mjs` 支持每个 preset 不同守卫。
+- 桥接：`src/bridge.js` 只在**主人私聊**注入“主人在 VRChat”提示（群聊不注入）。
+- 文档：`docs/cases/2026-11-08-vrchat-vision-step1.md`、`docs/guides/SUBSYSTEM-VRCHAT.md`；
+  README/CHANGELOG/ROADMAP/HANDOFF/FOLDER_MAP/索引同步。
+
+**测过什么、结果**：
+```text
+node scripts/test-vrchat.mjs           # 纯逻辑/接口/preset/setup 静态契约，全绿
+node scripts/test-vrchat-service.mjs   # 假 ctx：新进程→新会话→首轮人格/现场→outbox→换 PID→缺 preset fail-closed，全绿
+node scripts/test-agent-preset-patches.mjs  # 3 个 preset + 守卫裸说明符，全绿
+node scripts/test-audit-setup.mjs      # 第 4 个 MCP 幂等/回滚，PASS
+npm run test:audit                     # 154/154 scripts passed（exit 0）
+powershell .../vrchat-capture.ps1 -Target screen  # 1920×1080 → 1280×720 ~100KB JPEG，ok:true
+```
+注：`test-setup-dsh-idempotent.mjs` 在本机因 PATH 里没有 `dsh.cmd` 会被回滚（环境性），不在 `test:audit`。
+
+**完整逻辑与爆炸半径**：见 case 文档 §链路/§机制/§爆炸半径（新增 1 个常驻 PowerShell + 1 个 MCP 进程；
+新增 `~/.dsh/surfcore/vrchat/` 运行态；不改 QQ/B站 配置与记忆；群聊不泄露主人在 VRChat）。
+
+**失败路径（用户看到什么 / 下一步）**：
+- `vrchat.preset-missing` → hint 指向 `setup-dsh.mjs` + 重启；`vrchat.session-unavailable` → 5 秒自动重试一次。
+- 截图失败（not-running / not-foreground / minimized）→ `/status.lastError` + 下一轮提示词让模型如实说没看到；
+  P 失败会把 code/hint 交给模型，不编画面。
+- MCP：host.json 缺失/失败 → 工具返回可行动文案；`/observe` 保留 code/hint。
+- 接口：统一 `{ok:false, code, error, hint}`；401/403/415/404 都有 code。
+
+**没验证 / 风险**：
+- 真实 VRChat 客户区截图（多屏/DPI/独占全屏）未验；先切窗口/无边框。
+- 新 preset/MCP 在真实 DSH 的装配未验（需 `setup-dsh.mjs` + 重启）。
+- P 可能与 VRChat 自带键位冲突；配置可改单字符键。
+- 没有自动归档旧会话（每个进程一条，长期会积累）。
+- 语音输入/输出、chatbox/OSC、世界名解析未做。
+
+**重启**：`node scripts/setup-dsh.mjs desktop` → **重启 DSH**（preset/MCP 启动时装配）；插件本身随 DSH 加载。
+
+**case**：`docs/cases/2026-11-08-vrchat-vision-step1.md`
+**使用说明**：`docs/guides/SUBSYSTEM-VRCHAT.md`
+
+---
+
 > **2026-11-03 04:05：v0.8.7 已发布**，覆盖本表截至该时间的全部待发布批次（0.8.6 以来全部 dev，74 commits）。
 > 以下批次保留作追溯；后续新批次继续加在最上面。
 
