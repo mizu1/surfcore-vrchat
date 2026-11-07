@@ -179,5 +179,8 @@ curl.exe -H "x-vrchat-token: $($host.token)" "$($host.baseUrl)/dsh-surfcore/vrch
 - 没有做 VRChat 语音输入（`DSH_vrchat_agent` 的 ASR 还没接 `/say`）；本批只留了 `/say` 接口。
 - 没有把 AI 回复写回 chatbox/OSC；注入器可轮询 `/events` 或看 DSH 会话。
 - 没有解析世界名/实例；模型只能从画面里认。
+- VRChat 会话首轮带的是 **QQ 记忆卡**（同一角色）。本步没有语音输出，风险有限；但接 TTS/chatbox 之前
+  必须决定“哪些记忆能对 VRChat 里的陌生人说”——已在 preset 里加了“私事不要对旁人讲”的规则，
+  但这只是提示词层，不是硬边界。建议下一步做 VRChat 专用 public-safe 记忆 scope。
 - P 键可能和 VRChat 自带键位冲突（配置项 `vrchat.hotkey.key` 可改，但监视脚本只支持单字符）。
 - 每次进程变化都会多一条 DSH 会话，长期会积累；是否需要自动归档旧会话，等用户实际使用后定。

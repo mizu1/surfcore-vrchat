@@ -15,9 +15,10 @@
 ## 待发布
 
 ### 批次 2026-11-08 04:10 · VRChat 第一步：看见世界（实验）
-<!-- release-batch: start=2026-11-08T03:20+08:00 end=2026-11-08T04:10+08:00 commits=4ace8bc..81a2faa -->
+<!-- release-batch: start=2026-11-08T03:20+08:00 end=2026-11-08T04:10+08:00 commits=4ace8bc..9885bed -->
 
-**覆盖提交**：`4ace8bc`（主体）、`81a2faa`（关闭态/冒烟补强）；分支 `feat/vrchat-vision`，基于 `main` @ `0ce8580`；未合 dev/main
+**覆盖提交**：`4ace8bc`（主体）、`81a2faa`（关闭态/冒烟补强）、`41f3184`（会话生命周期/隐私）、`9885bed`（陌生人场景）；
+分支 `feat/vrchat-vision`，基于 `main` @ `0ce8580`；未合 dev/main。
 **建议**：**0.9.0（minor，实验功能）**——新增平台与会话类型；不改现有 QQ/B站/桌宠行为。
 **改动层级**：实现层 + 新接口（新 MCP、新 preset、新 unified 配置段 `vrchat`、新本地 API）；现有接口向后兼容。
 
