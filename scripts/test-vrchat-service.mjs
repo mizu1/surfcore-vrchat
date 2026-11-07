@@ -30,13 +30,22 @@ fs.writeFileSync(path.join(tmp, 'surfcore', 'config.json'), JSON.stringify({
 const { createVrchatService } = await import('../plugins/surfcore/lib/vrchat.js');
 
 const prompts = [];
+const promptSignals = [];
 const created = [];
 const cancelled = [];
 const listeners = [];
 const ctx = {
   sessionController: {
     create: async (params) => { created.push(params); },
-    prompt: async (args) => { prompts.push(args); return { ok: true }; },
+    prompt: async (args, signal) => {
+      // 模拟 DSH 0.2.1-rc.5 的真实签名：prompt(request, signal) 内部第一行 signal.throwIfAborted()。
+      if (!signal || typeof signal.throwIfAborted !== 'function') {
+        throw new TypeError("Cannot read properties of undefined (reading 'throwIfAborted')");
+      }
+      prompts.push(args);
+      promptSignals.push(signal);
+      return { ok: true };
+    },
     cancel: async (args) => { cancelled.push(args); },
   },
   agentPresets: { list: async () => [{ id: 'vrchat' }, { id: 'qq-chat' }] },
@@ -73,6 +82,7 @@ try {
   ok(first.includes('【VRChat 现场'), '首轮带现场块');
   ok(first.includes('mcp__vrchat__vrchat_observe'), '首轮告诉模型用眼睛');
   ok(prompts[0].mode === 'queue' && prompts[0].requestId, 'prompt 带 mode=queue 与 requestId');
+  ok(promptSignals.length === 1 && promptSignals[0] instanceof AbortSignal, 'prompt 传入了 AbortSignal（DSH 0.2.1-rc.5 必需，否则 throwIfAborted 崩溃）');
 
   console.log('## 2. 后续说话不重复灌人格（省 token）');
   await svc.say('你好呀');

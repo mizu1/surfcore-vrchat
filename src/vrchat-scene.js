@@ -13,7 +13,7 @@
 
 import path from 'node:path';
 
-export const VRCHAT_EVENT_TYPES = Object.freeze(['hello', 'process', 'foreground', 'hotkey', 'bye']);
+export const VRCHAT_EVENT_TYPES = Object.freeze(['hello', 'process', 'foreground', 'hotkey', 'error', 'bye']);
 
 export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
   enabled: true,
@@ -109,6 +109,13 @@ export function parseVrchatEventLine(line) {
   if (!isPlainObject(value) || !VRCHAT_EVENT_TYPES.includes(value.type)) return null;
   if (value.type === 'hello') return { type: 'hello', version: intIn(value.version, 1, 0, 100) };
   if (value.type === 'bye') return { type: 'bye' };
+  if (value.type === 'error') {
+    return {
+      type: 'error',
+      code: String(value.code ?? 'vrchat.watcher-error').trim().slice(0, 80) || 'vrchat.watcher-error',
+      error: String(value.error ?? value.message ?? '监视器错误').trim().slice(0, 300),
+    };
+  }
   const pid = intIn(value.pid, 0, 0, 2 ** 31 - 1);
   if (!pid) return null;
   if (value.type === 'process') {
@@ -155,6 +162,7 @@ export function createVrchatProcessTracker({ now = () => Date.now() } = {}) {
     if (!parsed) return { kind: 'ignored', at };
     state.lastEventAt = at;
     if (parsed.type === 'hello') return { kind: 'hello', at };
+    if (parsed.type === 'error') return { kind: 'error', code: parsed.code, error: parsed.error, at };
     if (parsed.type === 'bye') return { kind: 'bye', at };
 
     if (parsed.type === 'process') {
@@ -224,8 +232,8 @@ function localTimeText(now = Date.now()) {
 }
 
 export const VRCHAT_REASON_TEXT = Object.freeze({
-  'process-start': '你刚刚进入这个 VRChat 世界（游戏进程是新启动的）。先看看周围，再自然地说一句。',
-  'service-attach': '你刚刚接入这个正在运行的 VRChat 世界。先看看周围，再自然地说一句。',
+  'process-start': '你刚刚进入这个 VRChat 世界（游戏进程是新启动的）。如果游戏在前台，先看一眼周围再自然地说一句；不在前台就先打招呼，不要假装看到。',
+  'service-attach': '你刚刚接入这个正在运行的 VRChat 世界。如果游戏在前台，先看一眼周围再自然地说一句；不在前台就先打招呼，不要假装看到。',
   hotkey: '主人刚在 VRChat 里按下了 {key}，想把眼前的画面给你看。',
   'user-text': '主人在 VRChat 里对你说话。',
   'tool-followup': '你刚才看过画面，继续这一轮。',
@@ -251,6 +259,9 @@ export function buildVrchatSceneBlock({
   lines.push(`- 你现在在 VRChat 里：一个 VR 世界，不是 QQ，也不是本地终端。现在是 ${localTimeText(now)}。`);
   lines.push(`- 游戏进程 PID ${pid || '未知'}${windowWidth > 0 ? `，窗口 ${windowWidth}×${windowHeight}` : ''}；游戏窗口${foreground ? '正在前台' : '现在不在前台（在后台）'}。`);
   lines.push('- 你的眼睛只有一个：mcp__vrchat__vrchat_observe 会截一张 VRChat 画面给你。想看就调用它，不要凭想象描述周围。');
+  if (!foreground) {
+    lines.push('- 现在游戏不在前台：截图会失败（vrchat.not-foreground）。不要硬试；可以先说话，或请主人切回游戏。');
+  }
   lines.push('- 你只能看到 VRChat 的游戏窗口；看不到桌面、浏览器、其它程序，也看不到主人本人。不要假装看到这些。');
   lines.push('- 主人按下 P 时，画面会直接以图片形式送进对话：那张图就是他想让你看的东西，先认真看再回应。');
   const template = VRCHAT_REASON_TEXT[reason] ?? VRCHAT_REASON_TEXT['user-text'];

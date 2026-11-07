@@ -163,6 +163,33 @@ curl.exe -H "x-vrchat-token: $($host.token)" "$($host.baseUrl)/dsh-surfcore/vrch
 真实环境手工验收（需要 VRChat）：启动游戏 → 看插件日志/`/status` 有 PID → DSH 出现新会话 →
 按 P → 会话里出现一张图 + 模型描述（模型不能提“截图工具”）。
 
+### 实测补记（2026-11-08 04:40）
+
+首次真机（VRChat PID 6208 / 20120）暴露出一个 DSH 0.2.1-rc.5 的签名问题：
+
+```text
+[vrchat] 新会话 vrchat-char-...-6208-...
+[vrchat] 新进程建会话失败： Cannot read properties of undefined (reading 'throwIfAborted')
+[vrchat] P 截图失败： Cannot read properties of undefined (reading 'throwIfAborted')
+```
+
+- 工作区「VRChat」已创建、会话也已创建（日志在 `ctl.create` 之后），但第一条 prompt 抛错，
+  所以 GUI 里像“空文件夹”；P 的截图本身可能已成功，失败发生在送图进会话这一步。
+- 根因：DSH rc.5 的 `sessionController.prompt(request, signal)` 第一行 `signal.throwIfAborted()`，
+  不传第二个参数就是 TypeError。
+- 修法：显式传 `AbortSignal.timeout(120000)`；`test-vrchat-service` 的假 controller 改成真实签名，
+  不传 signal 就复现同样的 TypeError。详见 `docs/PITFALLS.md` #127。
+- 验证方式：重启 DSH → 启动 VRChat，日志应只有 `新会话 ...` 而不再有 `throwIfAborted`。
+
+第二次真机（04:44）截图已经能生成（`vrchat_vrchat_*.jpg`，~70KB，画面正常），但发现
+**按 P 会把 VRChat 自己的表情菜单一起打开**，截图里带着菜单：
+
+- 根因：第一版用 `GetAsyncKeyState` 只“偷看” P，按键仍传给游戏；P 在 VRChat 里有绑定。
+- 修法：监视器改成 WinForms 消息循环 + `RegisterHotKey`，只在 VRChat 前台时注册 P、离开即注销；
+  注册失败发 `hotkey.register-failed` 到 `/status`。详见 `docs/PITFALLS.md` #128。
+- 代价：VRChat 前台时不能在它的文本框里打字母 P；需要打字就把 `vrchat.hotkey.key` 改成 `F9`。
+- 验证方式：重启 DSH → 切到 VRChat 按 P，截图里不应再有表情菜单。
+
 ## 回滚
 
 - 代码：回退本批提交；`plugins/surfcore/presets/vrchat.patch.yml` 与 3 个 preset 源文件一起回退。

@@ -3993,6 +3993,62 @@ npm run test:audit
 - tone 读取失败仍静默空串。
 - 没在真实运行桥接上看 `/api/socialV2/prompt` 全文。
 
+## #127（2026-11-08）VRChat 新会话建出来了，但第一条 prompt 抛 `throwIfAborted`
+
+**现象**
+- 插件日志：`新会话 vrchat-...` 紧跟着 `新进程建会话失败： Cannot read properties of undefined (reading 'throwIfAborted')`；
+- DSH 侧工作区「VRChat」出现，但里面没有可用会话；
+- VRChat 前台按 P 也没有画面进入对话（日志是 `P 截图失败`，实际截图可能已成功，失败在 prompt）。
+
+**根因**
+- DSH 0.2.1-rc.5 的 `sessionController.prompt(request, signal)` 第一行就是
+  `signal.throwIfAborted()`（`@deepseek-ai/dsh-api-session-controller/lib/index.js`）；
+- 插件照 B站 scheduler 的旧写法 `ctx.sessionController.prompt(args)` 只传一个参数，
+  `signal` 为 `undefined` → TypeError。错误发生在 prompt 内部，日志文案容易被误读成“建会话失败”。
+- 同样的旧写法在 `plugins/surfcore/lib/scheduler.js:promptBili()` 也存在（B站 tick 若真跑会撞同一个坑）。
+
+**处置**
+- `lib/vrchat.js` 显式传 `AbortSignal.timeout(120000)`；信号只用于准入/排队取消，不中断回合。
+- `test-vrchat-service.mjs` 的假 controller 改成真实签名：不传 signal 就抛同样的 TypeError，
+  并断言 VRChat 每条 prompt 都带了 `AbortSignal`。
+
+**怎么验证**
+```text
+node scripts/test-vrchat-service.mjs
+npm run test:audit
+```
+
+**残余**
+- B站 scheduler 的同一处旧写法未改（本批只修 VRChat，避免扩大 B站 回归面）；
+- 真实 DSH 里需重启插件后再验一次“启动 VRChat → 自动出现会话并开始回合”。
+
+## #128（2026-11-08）按 P 截图时把 VRChat 自己的表情菜单也打开了
+
+**现象**
+- 真机截图里画面左侧是 VRChat 的表情/贴纸菜单（`1/60`），不是干净的游戏画面；
+- 日志能看到 hotkey 已触发、截图也成功，只是图里多了游戏菜单。
+
+**根因**
+- 第一版监视器用 `GetAsyncKeyState(P)`：它只“偷看”按键，**不会阻止按键传给前台游戏**；
+- 用户的 VRChat 键位里 P 绑定了菜单，于是同一次按键既触发我们的截图，又打开游戏菜单。
+
+**处置**
+- 监视器改成 WinForms 消息循环 + `RegisterHotKey(IntPtr.Zero, id, 0, VK)`：P 被系统截获，
+  游戏收不到；只在 VRChat 位于前台时注册，离开前台立即 `UnregisterHotKey`。
+- 注册失败（被别的程序占用）会发 `{"type":"error","code":"hotkey.register-failed"}`，
+  插件写入 `state.lastError` 与 `plugin.log`，用户在 `/status` 能看到。
+- 代价：VRChat 前台时无法在它的文本框里打字母 P；需要打字就改 `vrchat.hotkey.key`。
+
+**怎么验证**
+```text
+# 启动 VRChat 并切到前台，按 P：截图里不应再出现表情菜单
+node scripts/test-vrchat.mjs   # 断言监视脚本用 RegisterHotKey、不再用 GetAsyncKeyState
+```
+
+**残余**
+- `RegisterHotKey` 是全局独占：P 被别的程序注册时只能改键；
+- 全屏切换的瞬间（<250ms）还没注册，按键可能漏到游戏。
+
 ## 前端有、宿主漏注册：DSH 跟随开关 404
 
 - **现象**：0.8.7 设置页取消「跟随 DSH 默认模型」报 `未知接口：/dsh-surfcore/api/dsh/follow-default`。

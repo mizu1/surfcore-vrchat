@@ -68,6 +68,8 @@ console.log('## 2. 监视脚本行解析');
   ok(parseVrchatEventLine('not json') === null, '非 JSON → null');
   ok(parseVrchatEventLine('{"type":"process","event":"start","pid":0}') === null, 'pid=0 拒绝');
   ok(parseVrchatEventLine('{"type":"hotkey","key":"F12","pid":4321}') === null, '多字符热键拒绝');
+  const errEvent = parseVrchatEventLine('{"type":"error","code":"hotkey.register-failed","error":"P 被占用"}');
+  ok(errEvent?.code === 'hotkey.register-failed' && errEvent?.error === 'P 被占用', '监视器 error 事件可解析');
   ok(parseVrchatEventLine('{"type":"hack","pid":4321}') === null, '未知事件类型拒绝');
   ok(parseVrchatEventLine('{"type":"process","event":"start","pid":1}' + 'x'.repeat(5000)) === null, '超长行拒绝');
 }
@@ -88,6 +90,7 @@ console.log('## 3. 进程状态机：只有新 PID 才算新进程');
   ok(tracker.feed({ type: 'foreground', pid: 11, foreground: true }).kind === 'ignored', '退出后的 foreground → ignored');
   const restarted = tracker.feed({ type: 'process', event: 'start', pid: 11, hwnd: 2 });
   ok(restarted.kind === 'start', '同一 PID 重新启动（先 exit）→ start');
+  ok(tracker.feed({ type: 'error', code: 'hotkey.register-failed', error: 'x' }).kind === 'error', 'error 事件透传给服务层');
 }
 
 console.log('## 4. 现场提示词：说清“能看到什么/看不到什么”');
@@ -99,6 +102,7 @@ console.log('## 4. 现场提示词：说清“能看到什么/看不到什么”
   ok(!block.includes('你可以看到桌面'), '不暗示能看到桌面');
   const background = buildVrchatSceneBlock({ pid: 1, foreground: false, reason: 'user-text' });
   ok(background.includes('在后台') && background.includes('主人在 VRChat 里对你说话'), '后台状态 + 用户文本原因');
+  ok(background.includes('vrchat.not-foreground') && background.includes('不要硬试'), '后台时提前说明截图会失败（避免无意义工具调用）');
   const first = buildVrchatFirstTurnBlock({ roleName: '小肥鱼', persona: 'P'.repeat(9000), memory: '还记得主人', purpose: '想问他今天累不累' });
   ok(first.includes('你是「小肥鱼」') && first.includes('【人格卡') && first.includes('【记忆卡') && first.includes('【你最近心里惦记的事'), '首轮带人格/记忆/目的');
   ok(first.includes('不要把这些细节说给旁人听'), '首轮明确：记忆是私事，VRChat 里可能有别人');
@@ -207,7 +211,9 @@ console.log('## 9. 桥接接线（静态）与 PowerShell 脚本');
     ok(text.includes('VrcWatchWin32') || text.includes('VrcCaptureWin32'), `${name} 含 Win32 声明`);
   }
   ok(fs.readFileSync(path.join(ROOT, 'plugins', 'surfcore', 'runtime', 'vrchat-capture.ps1'), 'utf8').includes('vrchat.not-foreground'), '截图脚本区分“不在前台”错误');
-  ok(fs.readFileSync(path.join(ROOT, 'plugins', 'surfcore', 'runtime', 'vrchat-watch.ps1'), 'utf8').includes('GetAsyncKeyState'), '监视脚本轮询热键');
+  const watchText = fs.readFileSync(path.join(ROOT, 'plugins', 'surfcore', 'runtime', 'vrchat-watch.ps1'), 'utf8');
+  ok(watchText.includes('RegisterHotKey') && watchText.includes('UnregisterHotKey'), '监视脚本用 RegisterHotKey 截获 P（不再传给游戏）');
+  ok(!/GetAsyncKeyState\s*\(/.test(watchText), '不再用只“偷看”的 GetAsyncKeyState（否则 P 会同时触发游戏菜单）');
 }
 
 // ── 3. 本地令牌接口行为 ─────────────────────────────────────────────────────

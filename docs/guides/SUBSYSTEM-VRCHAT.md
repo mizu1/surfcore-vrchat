@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | **新进程 → 新对话** | 启动 VRChat（或插件重启后检测到已开着的进程） | 新建一条 DSH 会话 `vrchat-<角色>-<PID>-<时间>`，preset = `vrchat`；旧会话只取消在途回合，不删除 |
 | **AI 自己看** | 模型调用 `mcp__vrchat__vrchat_observe` | 截 VRChat 客户区（1280 宽 JPEG）→ 以图像块返回模型 |
-| **用户按 P 给 AI 看** | VRChat 在前台时按 `P` | 截图 + “主人按了 P”提示 → 送进当前 VRChat 会话（图文一轮） |
+| **用户按 P 给 AI 看** | VRChat 在前台时按 `P` | 截图 + “主人按了 P”提示 → 送进当前 VRChat 会话（图文一轮）；P 被系统热键截获，不会同时触发 VRChat 自己的按键 |
 | **每轮知道自己在 VRChat** | 每一轮提示词 | 注入【VRChat 现场】：PID/窗口/前台、能看什么、看不到什么、这一轮为什么被叫醒 |
 | **外部注入器** | 本地令牌接口 | `/attach` `/say` `/observe` `/hotkey` `/events` `/status` |
 
@@ -64,6 +64,10 @@ node scripts/setup-dsh.mjs desktop   # 4 条 MCP + 3 个 agent preset patch
 | `hotkey.key` | 单字符（A-Z/0-9）；默认 `P` |
 | `hotkey.minGapMs` | 连按/按住的节流窗口 |
 
+> ⚠️ **P 是“截获”而不是“旁听”**：监视器只在 VRChat 位于前台时用 Windows `RegisterHotKey` 注册 P，
+> 所以按 P 不会同时打开 VRChat 的表情菜单/其它 P 键功能；离开游戏立刻注销，其它程序里打 P 正常。
+> 代价：VRChat 前台时不能往它的文本框里打字母 P。要保留打字就改 `hotkey.key`（例如 `F9`）。
+
 ## 4. 本地接口（给仓库外的 VRChat 注入器）
 
 发现文件：`~/.dsh/surfcore/vrchat/host.json`
@@ -116,7 +120,7 @@ Invoke-RestMethod -Uri "$($h.baseUrl)$($h.api)/events?since=0&wait=20000" -Heade
 | --- | --- | --- |
 | 启动 VRChat 没有新会话 | `plugin.log` 的 `[vrchat]`；`/status` 的 `watcher`/`lastError` | `vrchat.enabled=false`、preset 没装（`vrchat.preset-missing`）、DSH 没重启 |
 | AI 说“看不了” | 工具返回的 `code` | `vrchat.not-foreground`（切回游戏）、`vrchat.minimized`、游戏没启动 |
-| 按 P 没反应 | 监视器是否 running；热键是否被改 | 游戏不在前台、按太快被 1.5s 节流、VRChat 自己占用了 P |
+| 按 P 没反应 | 监视器是否 running；`/status.lastError` 是否有 `hotkey.register-failed` | 游戏不在前台、按太快被 1.5s 节流、P 被别的程序注册、或插件还是旧代码（需重启 DSH） |
 | 截图全黑/错位 | 手工跑 capture 脚本（`-Target screen`） | 多屏/DPI/游戏用了独占全屏；先把 VRChat 改成窗口/无边框 |
 | DSH 里会话一条条变多 | 正常（每个进程一条） | 旧会话可在 DSH 归档；`newSessionPerProcess` 目前只按 PID |
 | 想看 AI 说了什么 | `/events` 或直接打开那条 DSH 会话 | 本步还没写回 chatbox/OSC |

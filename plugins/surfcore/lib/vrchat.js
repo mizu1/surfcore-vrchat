@@ -458,7 +458,11 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       }
       requestSeq += 1;
       const requestId = `vrchat-${Date.now()}-${requestSeq}`;
-      await ctl.prompt({ requestId, sessionId, mode: 'queue', content });
+      // 坑（2026-11-08 实测 DSH 0.2.1-rc.5）：sessionController.prompt(request, signal)
+      // 第一行就是 signal.throwIfAborted()；不传第二个参数会抛
+      // "Cannot read properties of undefined (reading 'throwIfAborted')"，
+      // 而它发生在 prompt 内部，看起来像“建会话失败”。这里显式给一个只用于准入/排队取消的信号。
+      await ctl.prompt({ requestId, sessionId, mode: 'queue', content }, AbortSignal.timeout(120000));
       setState({ sessionId, pid: snapshot.pid || sessionPid, foreground: snapshot.foreground, reason: opts.reason || 'user-text', lastError: '' });
       return { ok: true, sessionId, requestId };
     };
@@ -637,7 +641,8 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     } catch (error) {
       lastError = `${String(error?.message ?? error).slice(0, 240)}${error?.hint ? `｜${error.hint}` : ''}`;
       setState({ lastError });
-      pluginLog('[vrchat] 新进程建会话失败：', lastError);
+      const stage = sessionId ? '首轮投递失败' : '建会话失败';
+      pluginLog(`[vrchat] 新进程${stage}：`, lastError);
       // DSH 刚启动时 sessionController 可能还没就绪（插件先于宿主服务装配）。
       // 只补一次 5 秒重试；preset 缺失这类终态错误不重试，等用户重装/重启。
       if (!retried && String(error?.code || '') === 'vrchat.session-unavailable') {
@@ -684,7 +689,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       const message = String(error?.message ?? error ?? '按 P 截图失败').slice(0, 240);
       lastError = `${message}${error?.hint ? `｜${error.hint}` : ''}`;
       setState({ lastError });
-      pluginLog('[vrchat] P 截图失败：', lastError);
+      pluginLog('[vrchat] P 截图/投递失败：', lastError);
       // 让模型知道这次没看到画面（而不是凭空编），同时把失败说给主人听。
       try {
         await sendPromptNow({
@@ -703,6 +708,12 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     const result = tracker.feed(event);
     if (result.kind === 'hello') {
       pluginLog(`[vrchat] 监视器就绪（热键 ${config.hotkey.key}）`);
+      return;
+    }
+    if (result.kind === 'error') {
+      lastError = `${result.error || '监视器错误'}（${result.code || 'vrchat.watcher-error'}）`;
+      setState({ lastError });
+      pluginLog('[vrchat] 监视器报告：', lastError);
       return;
     }
     if (result.kind === 'start' || result.kind === 'switch') {
@@ -755,7 +766,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
         '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
         '-File', WATCH_SCRIPT,
         '-ParentPid', String(process.pid),
-        '-PollMs', '50',
+        '-PollMs', '250',
         '-ProcessEveryMs', '1000',
         '-Key', config.hotkey.key,
       ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
