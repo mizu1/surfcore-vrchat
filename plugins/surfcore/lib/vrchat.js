@@ -52,6 +52,7 @@ import { PLUGIN_ROOT } from './paths.js';
 const RUNTIME_DIR = path.join(PLUGIN_ROOT, 'runtime');
 const WATCH_SCRIPT = path.join(RUNTIME_DIR, 'vrchat-watch.ps1');
 const CAPTURE_SCRIPT = path.join(RUNTIME_DIR, 'vrchat-capture.ps1');
+const EAR_SCRIPT = path.join(RUNTIME_DIR, 'vrchat-ear.py');
 const API_PREFIX = '/dsh-surfcore/vrchat-api';
 const HOST_FILE_VERSION = 1;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -141,6 +142,13 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   let watcherChild = null;
   let restartTimer = null;
   let restartDelay = ONE_SECOND;
+  // “耳朵”：Python pyaudiowpatch 子进程（WASAPI loopback + VAD）。
+  const earVendor = path.join(root, 'ear-vendor');
+  let ear = { running: false, device: '', index: 0, segments: 0, lastError: '', startedAt: '', restarts: 0 };
+  let earChild = null;
+  let earRestartTimer = null;
+  let earRestartDelay = ONE_SECOND;
+  let earStderr = '';
   let heartbeatTimer = null;
   let hostTimer = null;
   let disposed = false;
@@ -660,6 +668,8 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       reason: kind === 'switch' ? 'process-switch' : 'process-start',
       lastError: '',
     });
+    // 只有游戏在跑时才听系统输出，避免把浏览器/音乐也当 VRChat 对话。
+    if (config.ear.enabled) startEar(); else stopEar();
     try {
       await ensureSession(pid, kind === 'switch' ? 'process-start' : 'process-start');
     } catch (error) {
@@ -680,6 +690,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   function handleProcessExit(pid) {
+    stopEar();
     setState({ active: false, pid: 0, hwnd: 0, foreground: false, sessionId, lastError: '' });
     if (sessionId) {
       try { void controller()?.cancel?.({ sessionId }); } catch {}
@@ -832,6 +843,185 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     }
   }
 
+  // ── 耳朵（WASAPI loopback → VAD → /asr）─────────────────────────────────
+  function pythonExe() {
+    const configured = String(config.ear.python || '').trim();
+    if (configured) return configured;
+    return process.platform === 'win32' ? 'python.exe' : 'python3';
+  }
+
+  function earDepsReady() {
+    try { return fs.existsSync(path.join(earVendor, 'pyaudiowpatch')); } catch { return false; }
+  }
+
+  function handleEarLine(line) {
+    const text = String(line ?? '').trim();
+    if (!text.startsWith('{')) return;
+    let event;
+    try { event = JSON.parse(text); } catch { return; }
+    if (!event || typeof event !== 'object') return;
+    if (event.type === 'ready') {
+      ear = { ...ear, running: true, device: String(event.device || ''), index: Number(event.index) || 0, lastError: '', startedAt: nowIso() };
+      pluginLog(`[vrchat] 耳朵已就绪：${ear.device || `设备 ${ear.index}`}（${event.rate}Hz/${event.channels}ch）`);
+      return;
+    }
+    if (event.type === 'speech') {
+      pluginLog(`[vrchat] 听到一句 ${Math.round(Number(event.ms) || 0)}ms，正在识别…`);
+      return;
+    }
+    if (event.type === 'segment') {
+      ear = { ...ear, segments: ear.segments + 1 };
+      pluginLog(`[vrchat] 耳朵已送 ASR：${event.ms}ms / ${event.bytes} bytes${event.ok === false ? '（失败）' : ''}`);
+      return;
+    }
+    if (event.type === 'segment-error') {
+      ear = { ...ear, lastError: String(event.error || 'ASR 失败').slice(0, 240) };
+      pluginLog('[vrchat] 耳朵送 ASR 失败：', ear.lastError);
+      return;
+    }
+    if (event.type === 'error') {
+      ear = { ...ear, lastError: String(event.error || '耳朵错误').slice(0, 240) };
+      pluginLog('[vrchat] 耳朵错误：', ear.lastError, event.hint ? `｜${event.hint}` : '');
+      return;
+    }
+    if (event.type === 'bye') {
+      ear = { ...ear, running: false };
+    }
+  }
+
+  function scheduleEarRestart(reason) {
+    if (disposed || earRestartTimer) return;
+    ear = { ...ear, running: false, restarts: ear.restarts + 1, lastError: String(reason || '').slice(0, 240) };
+    const delay = earRestartDelay;
+    earRestartDelay = Math.min(30000, Math.max(1000, earRestartDelay * 2));
+    pluginLog(`[vrchat] 耳朵退出（${ear.lastError || '未知原因'}），${Math.round(delay / 1000)}s 后重启`);
+    earRestartTimer = setTimeout(() => {
+      earRestartTimer = null;
+      if (!disposed && config.ear.enabled) startEar();
+    }, delay);
+    earRestartTimer.unref?.();
+  }
+
+  function startEar() {
+    if (disposed) return;
+    if (!config.ear.enabled) { ear = { ...ear, running: false, lastError: '' }; return; }
+    if (process.platform !== 'win32') { ear = { ...ear, running: false, lastError: '仅支持 Windows' }; return; }
+    if (!fs.existsSync(EAR_SCRIPT)) { ear = { ...ear, running: false, lastError: `缺少 ${EAR_SCRIPT}` }; return; }
+    if (!earDepsReady()) {
+      ear = { ...ear, running: false, lastError: '缺少 pyaudiowpatch（点「安装耳朵依赖」）' };
+      pluginLog('[vrchat] 耳朵未启动：', ear.lastError, `；目录 ${earVendor}`);
+      return;
+    }
+    if (earChild) return;
+    try {
+      const args = [
+        '-u', EAR_SCRIPT,
+        '--parent-pid', String(process.pid),
+        '--host-file', hostFile,
+        '--vendor', earVendor,
+        '--threshold-db', String(config.ear.thresholdDb),
+        '--silence-ms', String(config.ear.silenceMs),
+        '--min-ms', String(config.ear.minSpeechMs),
+        '--max-ms', String(config.ear.maxSegmentMs),
+        '--asr-timeout', String(config.asr.timeoutMs),
+      ];
+      if (config.ear.device) args.push('--device', String(config.ear.device));
+      const child = spawn(pythonExe(), args, {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+      });
+      earChild = child;
+      earStderr = '';
+      ear = { ...ear, running: true, lastError: '', startedAt: nowIso() };
+      const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+      lines.on('line', handleEarLine);
+      child.stderr?.on('data', (chunk) => {
+        const text = String(chunk ?? '').slice(0, 2000);
+        earStderr = `${earStderr}${text}`.slice(-2000);
+        if (text.trim()) pluginLog('[vrchat] 耳朵 stderr：', text.trim().slice(0, 400));
+      });
+      child.on('error', (error) => {
+        ear = { ...ear, running: false, lastError: String(error?.message ?? error) };
+        pluginLog('[vrchat] 耳朵启动失败：', ear.lastError);
+        earChild = null;
+        scheduleEarRestart(ear.lastError);
+      });
+      child.on('exit', (code, signal) => {
+        earChild = null;
+        if (disposed) return;
+        ear = { ...ear, running: false };
+        const reason = earStderr.trim() || (signal ? `signal ${signal}` : `exit ${code}`);
+        scheduleEarRestart(reason);
+      });
+      const stabilize = setTimeout(() => { earRestartDelay = ONE_SECOND; }, 30000);
+      stabilize.unref?.();
+      pluginLog(`[vrchat] 耳朵已启动（设备 ${config.ear.device || '默认扬声器'}，阈值 ${config.ear.thresholdDb}dB，静音 ${config.ear.silenceMs}ms）`);
+    } catch (error) {
+      ear = { ...ear, running: false, lastError: String(error?.message ?? error) };
+      pluginLog('[vrchat] 启动耳朵失败：', ear.lastError);
+      scheduleEarRestart(ear.lastError);
+    }
+  }
+
+  function stopEar() {
+    try { if (earRestartTimer) clearTimeout(earRestartTimer); } catch {}
+    earRestartTimer = null;
+    try { earChild?.kill?.(); } catch {}
+    earChild = null;
+    ear = { ...ear, running: false };
+  }
+
+  function restartEar() {
+    stopEar();
+    earRestartDelay = ONE_SECOND;
+    if (!disposed && config.ear.enabled) startEar();
+    return { ok: true, ear };
+  }
+
+  function listEarDevices() {
+    return new Promise((resolve) => {
+      if (!fs.existsSync(EAR_SCRIPT)) {
+        resolve({ ok: false, code: 'vrchat.ear-script-missing', error: '缺少耳朵脚本', hint: '重新安装插件' });
+        return;
+      }
+      execFile(pythonExe(), ['-u', EAR_SCRIPT, '--list', '--vendor', earVendor], {
+        windowsHide: true, timeout: 15000, maxBuffer: 1024 * 1024, encoding: 'utf8',
+      }, (error, stdout, stderr) => {
+        if (error) {
+          resolve({ ok: false, code: 'vrchat.ear-devices-failed', error: String(stderr || error.message).slice(0, 300), hint: '确认 Python 可用、耳朵依赖已安装' });
+          return;
+        }
+        const line = String(stdout ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).find((s) => s.startsWith('{'));
+        try {
+          const data = JSON.parse(line);
+          resolve({ ok: true, devices: Array.isArray(data.devices) ? data.devices : [] });
+        } catch {
+          resolve({ ok: false, code: 'vrchat.ear-devices-parse', error: '设备列表不是 JSON', hint: '看 plugin.log 的 [vrchat] 耳朵 stderr' });
+        }
+      });
+    });
+  }
+
+  function installEarDeps() {
+    return new Promise((resolve) => {
+      fs.mkdirSync(earVendor, { recursive: true });
+      pluginLog('[vrchat] 开始安装耳朵依赖 pyaudiowpatch…');
+      execFile(pythonExe(), [
+        '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--no-deps',
+        '--target', earVendor,
+        '-i', 'https://pypi.tuna.tsinghua.edu.cn/simple',
+        'pyaudiowpatch',
+      ], { windowsHide: true, timeout: 180000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' }, (error, stdout, stderr) => {
+        if (error) {
+          resolve({ ok: false, code: 'vrchat.ear-install-failed', error: String(stderr || stdout || error.message).slice(-400), hint: '确认网络/Python；也可手动 pip install --target ... pyaudiowpatch' });
+          return;
+        }
+        resolve({ ok: true, output: String(stdout || '').slice(-400), path: earVendor });
+      });
+    });
+  }
+
   // ── 对外 ────────────────────────────────────────────────────────────────
   function disabledResult() {
     return {
@@ -848,6 +1038,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       config,
       state: { ...state, active: state.active === true, foreground: state.foreground === true },
       watcher,
+      ear,
       sessionId,
       lastError,
       outbox: { count: outboxSeq },
@@ -866,6 +1057,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
         }
         const result = tracker.feed({ type: 'process', event: 'start', pid: targetPid, hwnd: 0 });
         setState({ active: true, pid: targetPid, foreground: false, startedAt: nowIso(), reason: 'attach' });
+        if (config.ear.enabled) startEar(); else stopEar();
         await ensureSession(targetPid, 'service-attach');
         return { ok: true, ...status(), attached: result.kind };
       }
@@ -878,6 +1070,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
         return { ok: true, ...status(), attached: 'force' };
       }
       if (!sessionId && snapshot.pid) await ensureSession(snapshot.pid, 'service-attach');
+      if (snapshot.active && config.ear.enabled) startEar();
       return { ok: true, ...status() };
     } catch (error) {
       lastError = `${String(error?.message ?? error).slice(0, 240)}${error?.hint ? `｜${error.hint}` : ''}`;
@@ -1151,6 +1344,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
 
   function dispose() {
     disposed = true;
+    stopEar();
     try { if (restartTimer) clearTimeout(restartTimer); } catch {}
     restartTimer = null;
     try { if (heartbeatTimer) clearInterval(heartbeatTimer); } catch {}
@@ -1191,6 +1385,9 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     testAsr,
     transcribeAudio,
     handleAudio,
+    listEarDevices,
+    installEarDeps,
+    restartEar,
     capture,
     hotkey: handleHotkey,
     eventsSince,

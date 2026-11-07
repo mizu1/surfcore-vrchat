@@ -49,6 +49,17 @@ export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
     // 收到语音结束时，顺手截一张 VRChat 画面一起交给模型。
     autoScreenshot: true,
   }),
+  // “耳朵”：WASAPI Loopback 听默认扬声器（VRChat 里的人声），VAD 切句后送 ASR。
+  // 注意是系统输出，不是麦克风；VRChat 走哪个扬声器就选哪个设备。
+  ear: Object.freeze({
+    enabled: true,
+    device: '',
+    thresholdDb: -38,
+    silenceMs: 700,
+    minSpeechMs: 400,
+    maxSegmentMs: 15000,
+    python: '',
+  }),
 });
 
 function isPlainObject(value) {
@@ -105,6 +116,7 @@ export function normalizeVrchatConfig(raw = {}) {
   const capture = isPlainObject(source.capture) ? source.capture : {};
   const hotkey = isPlainObject(source.hotkey) ? source.hotkey : {};
   const asr = isPlainObject(source.asr) ? source.asr : {};
+  const ear = isPlainObject(source.ear) ? source.ear : {};
   const key = String(hotkey.key ?? DEFAULT_VRCHAT_CONFIG.hotkey.key).trim().toUpperCase();
   return {
     enabled: boolOr(source.enabled, DEFAULT_VRCHAT_CONFIG.enabled),
@@ -133,6 +145,15 @@ export function normalizeVrchatConfig(raw = {}) {
       url: normalizeAsrUrl(asr.url, DEFAULT_VRCHAT_CONFIG.asr.url),
       timeoutMs: intIn(asr.timeoutMs, DEFAULT_VRCHAT_CONFIG.asr.timeoutMs, 5000, 600000),
       autoScreenshot: boolOr(asr.autoScreenshot, DEFAULT_VRCHAT_CONFIG.asr.autoScreenshot),
+    },
+    ear: {
+      enabled: boolOr(ear.enabled, DEFAULT_VRCHAT_CONFIG.ear.enabled),
+      device: String(ear.device ?? '').trim().slice(0, 24),
+      thresholdDb: intIn(ear.thresholdDb, DEFAULT_VRCHAT_CONFIG.ear.thresholdDb, -80, -10),
+      silenceMs: intIn(ear.silenceMs, DEFAULT_VRCHAT_CONFIG.ear.silenceMs, 200, 5000),
+      minSpeechMs: intIn(ear.minSpeechMs, DEFAULT_VRCHAT_CONFIG.ear.minSpeechMs, 100, 3000),
+      maxSegmentMs: intIn(ear.maxSegmentMs, DEFAULT_VRCHAT_CONFIG.ear.maxSegmentMs, 1000, 60000),
+      python: String(ear.python ?? '').trim().slice(0, 260),
     },
   };
 }
@@ -401,7 +422,7 @@ export function shouldAcceptHotkey(lastAt, now, minGapMs = DEFAULT_VRCHAT_CONFIG
 }
 
 /** 给 /status 用的稳定摘要（不暴露脚本内部细节，但失败能看见）。 */
-export function summarizeVrchatStatus({ config, state, watcher, sessionId, lastError, outbox }) {
+export function summarizeVrchatStatus({ config, state, watcher, ear, sessionId, lastError, outbox }) {
   const cfg = normalizeVrchatConfig(config);
   return {
     ok: true,
@@ -418,6 +439,17 @@ export function summarizeVrchatStatus({ config, state, watcher, sessionId, lastE
       lastError: String(watcher?.lastError || ''),
       startedAt: watcher?.startedAt || '',
     },
+    ear: {
+      enabled: cfg.ear.enabled,
+      running: ear?.running === true,
+      device: String(ear?.device || ''),
+      index: Number(ear?.index) || 0,
+      segments: Number(ear?.segments) || 0,
+      restarts: Number(ear?.restarts) || 0,
+      lastError: String(ear?.lastError || ''),
+      startedAt: ear?.startedAt || '',
+    },
+    asr: { enabled: cfg.asr.enabled, url: cfg.asr.url },
     hotkey: { enabled: cfg.hotkey.enabled, key: cfg.hotkey.key },
     capture: { ...cfg.capture },
     lastError: String(lastError || ''),

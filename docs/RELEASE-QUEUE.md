@@ -37,8 +37,12 @@
 - 语音识别：`src/vrchat-asr.js`（结果收敛/上下文/WAV 封装）；`vrchat.asr` 配置；
   `/dsh-surfcore/vrchat-api/asr` 接收原始音频 → 调 MOSS `/v1/audio/transcriptions`
   → 说话人/时间/文本作为上下文 + 并行截图 → 送会话；设置页 ASR 地址与 `/health` 测试。
+- 耳朵：`runtime/vrchat-ear.py`（pyaudiowpatch WASAPI Loopback + 能量 VAD + 后台 POST 队列）；
+  `vrchat.ear` 配置；VRChat 进程存在时自动启动、退出即停；设置页设备枚举/阈值/静音/最长段、
+  安装依赖、重启耳朵；不需要麦克风，听的是扬声器输出。
 - 文档：`docs/cases/2026-11-08-vrchat-vision-step1.md`、`docs/cases/2026-11-08-vrchat-asr-context.md`、
-  `docs/guides/SUBSYSTEM-VRCHAT.md`；README/CHANGELOG/ROADMAP/HANDOFF/FOLDER_MAP/索引同步。
+  `docs/cases/2026-11-08-vrchat-ear-loopback.md`、`docs/guides/SUBSYSTEM-VRCHAT.md`；
+  README/CHANGELOG/ROADMAP/HANDOFF/FOLDER_MAP/索引同步。
 
 **测过什么、结果**：
 ```text

@@ -12,6 +12,7 @@
 | **AI 自己看** | 模型调用 `mcp__vrchat__vrchat_observe` | 截 VRChat 客户区（1280 宽 JPEG）→ 以图像块返回模型 |
 | **用户按 P 给 AI 看** | VRChat 在前台时按 `P` | 截图 + “主人按了 P”提示 → 送进当前 VRChat 会话（图文一轮）；P 被系统热键截获，不会同时触发 VRChat 自己的按键 |
 | **听到语音** | VRChat 侧一句话结束，POST `/vrchat-api/asr` | 调 MOSS 得到“谁、什么时间、说了什么”→ 作为上下文 + 同时截一张游戏画面 → 送进会话 |
+| **听游戏里的人说话** | VRChat 进程存在时自动启动「耳朵」 | WASAPI Loopback 录扬声器输出 → VAD 切句 → 自动 POST `/asr`；不需要麦克风 |
 | **每轮知道自己在 VRChat** | 每一轮提示词 | 注入【VRChat 现场】：PID/窗口/前台、能看什么、看不到什么、这一轮为什么被叫醒 |
 | **外部注入器** | 本地令牌接口 | `/attach` `/say` `/asr` `/observe` `/hotkey` `/events` `/status` |
 
@@ -69,6 +70,15 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
       "url": "http://127.0.0.1:8099/v1/audio/transcriptions",
       "timeoutMs": 180000,
       "autoScreenshot": true
+    },
+    "ear": {
+      "enabled": true,
+      "device": "",
+      "thresholdDb": -38,
+      "silenceMs": 700,
+      "minSpeechMs": 400,
+      "maxSegmentMs": 15000,
+      "python": ""
     }
   }
 }
@@ -87,6 +97,11 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | `asr.url` | MOSS 转写端点；只填 `http://127.0.0.1:8099` 会自动补 `/v1/audio/transcriptions` |
 | `asr.autoScreenshot` | 收到语音结束时是否自动截一张游戏画面一起给模型（默认开） |
 | `asr.timeoutMs` | 单次转写超时，默认 180000；长音频/慢机器可加大 |
+| `ear.device` | Loopback 设备 index；空 = 默认扬声器。设置页可枚举选择 |
+| `ear.thresholdDb` | 语音阈值（dBFS），默认 -38；背景音乐大就调高 |
+| `ear.silenceMs` | 句尾静音多久算一句结束，默认 700 |
+| `ear.maxSegmentMs` | 单段最长，默认 15000，超过强制切段送 ASR |
+| `ear.python` | 自定义 python.exe 路径；空 = 自动找 PATH 里的 python |
 
 > ⚠️ **P 是“截获”而不是“旁听”**：监视器只在 VRChat 位于前台时用 Windows `RegisterHotKey` 注册 P，
 > 所以按 P 不会同时打开 VRChat 的表情菜单/其它 P 键功能；离开游戏立刻注销，其它程序里打 P 正常。
@@ -163,6 +178,27 @@ req = urllib.request.Request(
 with urllib.request.urlopen(req, timeout=180) as response:
     print(json.load(response))            # {ok, transcription:{segments...}, shot...}
 ```
+
+### 4.2 耳朵：听 VRChat 里的人说话（WASAPI Loopback）
+
+**不是麦克风**：VRChat 里别人说话的声音从你的扬声器出来，耳朵录的是**扬声器输出**（WASAPI Loopback），
+所以不需要对着麦说话，也不需要把 VRChat 改到 VB-Cable。
+
+```
+扬声器输出（VRChat 人声 + 系统其它声音）
+  → runtime/vrchat-ear.py（pyaudiowpatch WASAPI Loopback，48k/2ch）
+  → 30ms 帧 → 能量 VAD（自适应噪声底 + 700ms 静音收尾）
+  → 16k 单声道 PCM16 → POST /dsh-surfcore/vrchat-api/asr
+  → MOSS 返回 S01/S02 + 文本 → 上下文 + 截图 → 送进 VRChat 会话
+```
+
+- 只在 **VRChat 进程存在**时启动；游戏退出即停，避免把浏览器/音乐当对话。
+- 设置页可以选设备、调阈值/静音/最长段、刷新设备、重装依赖、重启耳朵。
+- 依赖 `pyaudiowpatch` 装在 `~/.dsh/surfcore/vrchat/ear-vendor`（设置页「安装耳朵依赖」按钮，
+  或 `python -m pip install --target ... pyaudiowpatch`）；`numpy` 用系统 Python 的。
+- **系统 Loopback 会听到所有应用**：玩 VRChat 时把音乐/浏览器静音，或把 VRChat 音频单独送到一个设备再选它。
+- 背景音乐/游戏音效可能被 VAD 当成语音；用 `thresholdDb` 调高（如 -30）过滤弱声，`silenceMs` 调大减少切碎。
+- 当前是**能量 VAD**（不区分人声/音乐）；MOSS 仍会转写音乐/音效，必要时在提示词层忽略明显不是对话的内容。
 
 ## 5. 本地接口（给仓库外的 VRChat 注入器）
 

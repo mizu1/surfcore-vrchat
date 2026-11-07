@@ -4056,3 +4056,34 @@ node scripts/test-vrchat.mjs   # 断言监视脚本用 RegisterHotKey、不再�
   读写不对称（GET `/dsh/model` 已代理）导致“能显示、改不动”。
 - **修法**：补 `proxyDshFollowDefault` + 路由；新增静态契约测试，钉住前端路径 ⊆ 宿主路由。
 - **教训**：**中间代理层也是接口**；桥接新增一条路由，宿主必须同步开代理，否则前端只能 404。
+
+## #129（2026-11-08）VRChat 要听的是游戏里的声音，不是麦克风
+
+**现象**
+- 用户说“音频没有收到，或者 ASR 没有送到”；
+- `/asr` 接收口与 MOSS 都正常（手动 POST 返回转写），但真实使用没有请求；
+- 之前的发送端只存在于已废弃的 `DSH_vrchat_agent`，而且那项目也没有 VRChat 音频采集。
+
+**根因**
+- 需求是**听游戏里别人说话**（扬声器输出），不是录用户麦克风；
+- Node 没有原生 WASAPI loopback；仓库不想为采集再加 node-gyp 原生模块；
+- `pyaudiowpatch` 是带 WASAPI loopback 的 PyAudio 分支，能在不装 Stereo Mix/VB-Cable 的情况下录默认扬声器。
+
+**处置**
+- `runtime/vrchat-ear.py`：pyaudiowpatch loopback → 16k 单声道 → 30ms 帧 → 能量 VAD
+  → 后台队列 POST `/dsh-surfcore/vrchat-api/asr`；只在 VRChat 进程存在时启动，退出即停。
+- 依赖装在 `~/.dsh/surfcore/vrchat/ear-vendor`；设置页有「安装耳朵依赖/刷新设备/重启耳朵」。
+- Python stdout 强制 UTF-8，否则 Node 读到的中文设备名是 GBK 乱码。
+- ASR POST 走后台线程，不能阻塞采集循环，否则 ASR 的 1~2 秒会丢音频帧。
+
+**怎么验证**
+```text
+python plugins/surfcore/runtime/vrchat-ear.py --selftest
+python plugins/surfcore/runtime/vrchat-ear.py --list
+node scripts/test-vrchat-asr.mjs
+```
+
+**残余**
+- 系统 Loopback 会录到所有应用（音乐/浏览器），只能靠设备选择、静音其它应用、阈值缓解；
+- 能量 VAD 不区分人声/音乐；MOSS 仍可能转写音乐；
+- 蓝牙设备切换/断连会让 PyAudio 报错，插件按退避重启耳朵。

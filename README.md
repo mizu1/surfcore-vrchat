@@ -273,7 +273,7 @@ node scripts/verify-dsh-020-adaptation.mjs      # 对本机 DSH 版本逐项复�
 | **主动** | 目的机制（目标假设/载体 QQ·桌宠/互斥回落）、对话收尾、二代 proactive | [PURPOSE_OUTREACH.md](docs/guides/PURPOSE_OUTREACH.md) |
 | **语音** | 语音库发送、本地/云端 TTS 现场合成、语音包安装启停、音量/响度、频率上限；`qq_send_voice` / `qq_list_voices`（**AI 发语音默认关闭**） | [SUBSYSTEM-VOICE.md](docs/guides/SUBSYSTEM-VOICE.md) |
 | **桌宠** | 文本/语音对话、气泡与回复按钮、专注模式、目的载体、断线重连 | [SUBSYSTEM-PET.md](docs/guides/SUBSYSTEM-PET.md) |
-| **VRChat（实验）** | 新进程→新会话、每轮现场提示、`vrchat_observe` 截图、前台按 P 发给 AI、语音识别（MOSS ASR，说话人/时间/文本转上下文 + 自动截图）、本地令牌接口（attach/say/asr/events）；TTS/OSC 未接 | [SUBSYSTEM-VRCHAT.md](docs/guides/SUBSYSTEM-VRCHAT.md) |
+| **VRChat（实验）** | 新进程→新会话、每轮现场提示、`vrchat_observe` 截图、前台按 P 发给 AI、**耳朵（WASAPI Loopback 听游戏里的人说话）** + MOSS ASR（说话人/时间/文本转上下文 + 自动截图）、本地令牌接口（attach/say/asr/events）；TTS/OSC 未接 | [SUBSYSTEM-VRCHAT.md](docs/guides/SUBSYSTEM-VRCHAT.md) |
 | **额度** | 每日 token 额度（QQ/B站/其他/总额，双单位，80% 提醒、100% 停）、消费看板 | [DATA-AND-CONFIG.md](docs/guides/DATA-AND-CONFIG.md) |
 | **工具面** | 39 个 `qq_*` 工具、四个 MCP server、三代 preset、fail-closed 工具守卫 | [AGENT-TOOLS-AND-PRESETS.md](docs/guides/AGENT-TOOLS-AND-PRESETS.md) |
 | **界面** | 设置页 15 个标签（含 VRChat）、控制台 10 个页面 | [UI-AND-CONSOLE.md](docs/guides/UI-AND-CONSOLE.md) |

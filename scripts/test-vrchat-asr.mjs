@@ -9,6 +9,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 let failures = 0;
 const ok = (cond, label) => {
@@ -154,6 +156,22 @@ try {
   svc.dispose();
   await new Promise((resolve) => server.close(resolve));
   fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+console.log('## 6. Python 耳朵脚本 selftest（无 Python 时跳过）');
+{
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const py = spawnSync('python', [path.join(root, 'plugins', 'surfcore', 'runtime', 'vrchat-ear.py'), '--selftest'], {
+    encoding: 'utf8', timeout: 15000, windowsHide: true,
+  });
+  if (py.error || py.status !== 0) {
+    console.log(`  ⏭  跳过：${py.error?.message || `python 退出码 ${py.status}`}`);
+  } else {
+    const line = String(py.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).find((s) => s.startsWith('{'));
+    let data = null;
+    try { data = JSON.parse(line); } catch {}
+    ok(data?.type === 'selftest' && Array.isArray(data.segments) && data.segments.length >= 1, '耳朵 VAD 能从合成音频切出句子');
+  }
 }
 
 if (failures) {

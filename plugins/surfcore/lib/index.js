@@ -2860,6 +2860,10 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
         json(res, 200, { ...vrchat.status(), serverTime: Date.now() });
         return;
       }
+      if (suffix === '/ear-devices' && method === 'GET') {
+        json(res, 200, await vrchat.listEarDevices());
+        return;
+      }
       if (method !== 'POST') {
         json(res, 405, { ok: false, code: 'vrchat.method-not-allowed', error: '只支持 POST', hint: '刷新页面后重试' });
         return;
@@ -2892,6 +2896,16 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
       if (suffix === '/asr-test') {
         vrchat.reloadConfig();
         json(res, 200, await vrchat.testAsr());
+        return;
+      }
+      if (suffix === '/ear-install') {
+        json(res, 200, await vrchat.installEarDeps());
+        return;
+      }
+      if (suffix === '/ear-restart') {
+        vrchat.reloadConfig();
+        vrchat.restartEar();
+        json(res, 200, { ok: true, ...vrchat.status(), serverTime: Date.now() });
         return;
       }
       if (suffix === '/attach') {

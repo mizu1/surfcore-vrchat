@@ -7836,12 +7836,15 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
       const [st, setSt] = useState(null);
       const [shot, setShot] = useState(null);
       const [asrTest, setAsrTest] = useState(null);
+      const [earDevices, setEarDevices] = useState(null);
+      const [earMsg, setEarMsg] = useState("");
       const [err, setErr] = useState("");
       const [busy, setBusy] = useState("");
       const cfg = unified?.vrchat && typeof unified.vrchat === "object" ? unified.vrchat : {};
       const capture = cfg.capture && typeof cfg.capture === "object" ? cfg.capture : {};
       const hotkey = cfg.hotkey && typeof cfg.hotkey === "object" ? cfg.hotkey : {};
       const asr = cfg.asr && typeof cfg.asr === "object" ? cfg.asr : {};
+      const ear = cfg.ear && typeof cfg.ear === "object" ? cfg.ear : {};
       const status = st ?? overview?.vrchat ?? {};
       const watcher = status.watcher && typeof status.watcher === "object" ? status.watcher : {};
       const pathOf = (path) => (Array.isArray(path) ? path : String(path).split("."));
@@ -7903,6 +7906,29 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
         } finally { setBusy(""); }
       };
 
+      const loadEarDevices = async () => {
+        setBusy("ear-devices");
+        setEarMsg("");
+        try {
+          const r = await api("/vrchat/ear-devices");
+          if (r?.ok) {
+            const list = Array.isArray(r.devices) ? r.devices : [];
+            setEarDevices(list);
+            if (!list.length) setEarMsg("没枚举到 Loopback 设备；确认扬声器存在，或点「安装耳朵依赖」后重试。");
+          } else {
+            setEarDevices([]);
+            setEarMsg(`${r?.error || "枚举失败"}${r?.code ? `（${r.code}）` : ""}${r?.hint ? `\n下一步：${r.hint}` : ""}`);
+          }
+        } catch (e) {
+          setEarDevices([]);
+          setEarMsg(`${e.message}${e.hint ? `\n下一步：${e.hint}` : ""}`);
+        } finally { setBusy(""); }
+      };
+      const installEar = () => act("ear-install", () => api("/vrchat/ear-install", { method: "POST", body: {} }), "✓ 耳朵依赖已安装");
+      const restartEar = () => act("ear-restart", () => api("/vrchat/ear-restart", { method: "POST", body: {} }), "✓ 耳朵已重启");
+
+      useEffect(() => { void loadEarDevices(); }, []);
+
       const kv = (key, value) => h("div", { className: "qbw-kv", key }, h("span", null, key), h("span", null, value));
       const field = (label, hint, path, extra = {}) => h(Field, {
         f: { label, hint, ...extra },
@@ -7928,6 +7954,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
           kv("热键", `${hotkey.key || "P"}${hotkey.enabled === false ? "（已关）" : " · 仅在游戏前台注册/截获"}`),
           kv("截图", `${capture.maxWidth || 1280}px · ${capture.format || "jpeg"} · 质量 ${capture.quality || 82}`),
           kv("语音识别", asr.enabled === false ? "已关闭" : (asr.url ? `${asr.url}${asr.autoScreenshot === false ? " · 不自动截图" : " · 自动截图"}` : "未配置地址")),
+          kv("耳朵", ear.enabled === false ? "已关闭" : (status.ear?.running ? `听 ${status.ear.device || `设备 ${status.ear.index}`} · 已识别 ${status.ear.segments} 段` : `未运行${status.ear?.lastError ? `：${status.ear.lastError}` : ""}`)),
           status.lastError ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, status.lastError) : null,
           h("div", { className: "qbw-actions" },
             h(Btn, { disabled: !!busy || !enabled || !!dirty, onClick: testShot, title: dirty ? "先点底部保存，测试截图会使用旧参数" : "使用已保存的截图参数" }, busy === "shot" ? "截图中…" : "测试截图"),
@@ -7989,6 +8016,32 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
           h("div", { className: "qbw-hint", style: { marginTop: "6px" } },
             "VRChat 侧在 VAD 判定一句话结束后，把整段音频 POST 到 /dsh-surfcore/vrchat-api/asr（令牌见 host.json）；支持 audio/wav，或 16k 单声道 PCM 加 ?sampleRate=16000&channels=1。",
             "识别结果会带 S01/S02 临时说话人、时间段和文本；prompt 里已提醒模型“ASR 可能有错、编号不代表真实身份”。"),
+          h("div", { className: "qbw-group" }, "耳朵（听游戏里的人说话）"),
+          field("启用耳朵", "用 WASAPI Loopback 听扬声器输出（不是麦克风）；VRChat 里有声音就切句送 ASR，只在 VRChat 运行时启动", ["ear", "enabled"], { kind: "switch" }),
+          h(Row, { label: "监听设备", hint: "Loopback 录的是某个扬声器的输出；VRChat 实际从哪个设备发声就选哪个。默认 = 系统默认扬声器" },
+            h("select", {
+              className: "qbw-select",
+              value: ear.device || "",
+              onChange: (e) => setV(["ear", "device"], e.target.value),
+            },
+              h("option", { value: "" }, "自动（默认扬声器）"),
+              ...(Array.isArray(earDevices) ? earDevices : []).map((d) => h("option", { key: d.index, value: String(d.index) },
+                `${d.name}${d.default ? "（默认）" : ""}`)))),
+          h("div", { className: "qbw-hint", style: { marginTop: "2px" } },
+            "系统 Loopback 会听到所有应用的声音；玩 VRChat 时把音乐/浏览器静音，或把 VRChat 的声音单独送到一个设备再选它。"),
+          field("语音阈值（dBFS）", "默认 -38；背景音乐大就调高（如 -30），麦/游戏声音小就调低（如 -45）", ["ear", "thresholdDb"], { kind: "number", min: -80, max: -10, step: 1 }),
+          field("句尾静音（毫秒）", "默认 700；游戏里停顿短可调小，噪声多可调大", ["ear", "silenceMs"], { kind: "number", min: 200, max: 5000, step: 100 }),
+          field("单段最长（毫秒）", "默认 15000；超过会强制切段送 ASR", ["ear", "maxSegmentMs"], { kind: "number", min: 1000, max: 60000, step: 1000 }),
+          h("div", { className: "qbw-actions" },
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "ear-devices", onClick: loadEarDevices }, busy === "ear-devices" ? "枚举中…" : "刷新设备"),
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "ear-install", onClick: installEar }, busy === "ear-install" ? "安装中…（约 10 秒）" : "安装耳朵依赖"),
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "ear-restart" || !!dirty, onClick: restartEar, title: dirty ? "先点底部保存，再重启耳朵" : "改完设备/阈值后点它" }, busy === "ear-restart" ? "重启中…" : "重启耳朵")),
+          earMsg ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, earMsg) : null,
+          status.ear?.lastError && !earMsg ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, status.ear.lastError) : null,
+          h("div", { className: "qbw-hint", style: { marginTop: "4px" } },
+            status.ear?.running
+              ? `运行中：${status.ear.device || `设备 ${status.ear.index}`} · 已识别 ${status.ear.segments} 段`
+              : "未运行。VRChat 启动后会自动拉起；首次使用先点「安装耳朵依赖」。"),
           h("div", { className: "qbw-group" }, "说话与隐私"),
           field("单条回复上限（字）", "默认 180；会念出来的场景要短", ["replyMaxChars"], { kind: "number", min: 20, max: 600, step: 10 }),
           field("主人私聊提示", "主人在 VRChat 时，QQ 主人私聊提示词带一句场景说明；群聊永远不加", ["noticeInPrivateChat"], { kind: "switch" }),

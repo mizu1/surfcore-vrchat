@@ -17,6 +17,9 @@
 - 新增 VRChat 语音识别（MOSS-Transcribe-Diarize）：设置页填 ASR 地址；VRChat 侧一句话结束后
   POST 音频到 `/dsh-surfcore/vrchat-api/asr`，转写结果（说话人/时间/文本）作为上下文，
   并同时截一张游戏画面一起送进会话；支持 WAV / MP3 / FLAC / OGG 与 16k PCM（自动包 WAV）。
+- 新增 VRChat「耳朵」：VRChat 运行时用 WASAPI Loopback 听扬声器输出（不是麦克风），
+  能量 VAD 切句后自动走 MOSS ASR；设置页可选设备、阈值、静音、最长段，安装依赖/重启监听；
+  只在游戏进程存在时启动，退出即停。
 
 ### 未做
 

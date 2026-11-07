@@ -165,6 +165,16 @@ export const DEFAULT_UNIFIED = {
       timeoutMs: 180000,
       autoScreenshot: true,
     },
+    // 耳朵：WASAPI Loopback 听默认扬声器，VAD 切句后 POST /vrchat-api/asr。
+    ear: {
+      enabled: true,
+      device: '',
+      thresholdDb: -38,
+      silenceMs: 700,
+      minSpeechMs: 400,
+      maxSegmentMs: 15000,
+      python: '',
+    },
   },
   extensions: { enabled: true, disabled: [] },
   platforms: {

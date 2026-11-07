@@ -45,6 +45,7 @@ console.log('## 1. 配置收敛');
   ok(defaults.capture.maxWidth === 1280 && defaults.capture.format === 'jpeg', '截图默认 1280 / jpeg');
   ok(defaults.hotkey.key === 'P', '热键默认 P');
   ok(defaults.asr.enabled === true && defaults.asr.url.endsWith('/v1/audio/transcriptions'), 'ASR 默认开启并指向 MOSS 转写端点');
+  ok(defaults.ear.enabled === true && defaults.ear.thresholdDb === -38 && defaults.ear.silenceMs === 700, '耳朵默认开启（-38dB / 700ms）');
   const dirty = normalizeVrchatConfig({
     enabled: 'yes',
     preset: '  custom  ',
@@ -243,7 +244,7 @@ console.log('## 8.5 设置页 VRChat 标签');
   ok(client.includes('function VrchatTab'), '设置页有独立的 VrchatTab');
   ok(client.includes('["vrchat", "VRChat"]'), '标签栏注册了 VRChat');
   ok(client.includes('h(VrchatTab, { toast: notify'), '主组件渲染 VrchatTab，并传 notify 函数（不是字符串）');
-  for (const route of ['/vrchat/status', '/vrchat/observe', '/vrchat/attach', '/vrchat/restart-watcher', '/vrchat/open-shots', '/vrchat/asr-test']) {
+  for (const route of ['/vrchat/status', '/vrchat/observe', '/vrchat/attach', '/vrchat/restart-watcher', '/vrchat/open-shots', '/vrchat/asr-test', '/vrchat/ear-devices', '/vrchat/ear-install', '/vrchat/ear-restart']) {
     ok(client.includes(route), `前端调用 ${route}`);
   }
   const index = fs.readFileSync(path.join(ROOT, 'plugins', 'surfcore', 'lib', 'index.js'), 'utf8');
@@ -251,6 +252,8 @@ console.log('## 8.5 设置页 VRChat 标签');
   ok(index.includes('${API_PREFIX}/vrchat'), '宿主注册 /api/vrchat 路由');
   ok(index.includes("suffix === '/observe'") && index.includes("suffix === '/restart-watcher'") && index.includes("suffix === '/open-shots'"), '截图/重启监视器/打开截图目录接口存在');
   ok(index.includes("suffix === '/asr-test'"), '设置页有 ASR 连接测试接口（只读 /health）');
+  ok(index.includes("suffix === '/ear-devices'") && index.includes("suffix === '/ear-install'") && index.includes("suffix === '/ear-restart'"), '耳朵设备/安装/重启接口存在');
+  ok(fs.existsSync(path.join(ROOT, 'plugins', 'surfcore', 'runtime', 'vrchat-ear.py')), '耳朵 Python 采集脚本存在');
   const external = fs.readFileSync(path.join(ROOT, 'plugins', 'surfcore', 'lib', 'vrchat-api.js'), 'utf8');
   ok(external.includes("suffix === '/asr'") && external.includes('readBinaryBody'), '外部令牌口有 /asr 二进制音频接收');
   ok(external.includes('handleAudio'), '外部 /asr 调用服务的 handleAudio');
