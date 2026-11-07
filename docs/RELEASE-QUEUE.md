@@ -15,9 +15,9 @@
 ## 待发布
 
 ### 批次 2026-11-08 04:10 · VRChat 第一步：看见世界（实验）
-<!-- release-batch: start=2026-11-08T03:20+08:00 end=2026-11-08T04:10+08:00 commits=4ace8bc -->
+<!-- release-batch: start=2026-11-08T03:20+08:00 end=2026-11-08T04:10+08:00 commits=4ace8bc..81a2faa -->
 
-**覆盖提交**：`4ace8bc`（分支 `feat/vrchat-vision`，基于 `main` @ `0ce8580`；未合 dev/main）
+**覆盖提交**：`4ace8bc`（主体）、`81a2faa`（关闭态/冒烟补强）；分支 `feat/vrchat-vision`，基于 `main` @ `0ce8580`；未合 dev/main
 **建议**：**0.9.0（minor，实验功能）**——新增平台与会话类型；不改现有 QQ/B站/桌宠行为。
 **改动层级**：实现层 + 新接口（新 MCP、新 preset、新 unified 配置段 `vrchat`、新本地 API）；现有接口向后兼容。
 
@@ -39,7 +39,7 @@ node scripts/test-vrchat.mjs           # 纯逻辑/接口/preset/setup 静态契
 node scripts/test-vrchat-service.mjs   # 假 ctx：新进程→新会话→首轮人格/现场→outbox→换 PID→缺 preset fail-closed，全绿
 node scripts/test-agent-preset-patches.mjs  # 3 个 preset + 守卫裸说明符，全绿
 node scripts/test-audit-setup.mjs      # 第 4 个 MCP 幂等/回滚，PASS
-npm run test:audit                     # 154/154 scripts passed（exit 0）
+npm run test:audit                     # 155/155 scripts passed（exit 0）
 powershell .../vrchat-capture.ps1 -Target screen  # 1920×1080 → 1280×720 ~100KB JPEG，ok:true
 ```
 注：`test-setup-dsh-idempotent.mjs` 在本机因 PATH 里没有 `dsh.cmd` 会被回滚（环境性），不在 `test:audit`。

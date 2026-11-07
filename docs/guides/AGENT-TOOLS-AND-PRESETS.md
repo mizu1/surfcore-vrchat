@@ -1,7 +1,7 @@
 # 工具面与 preset（AGENT-TOOLS-AND-PRESETS）
 
-> 这份文档回答：**agent 的手从哪来**（三个 MCP server + 39 个 `qq_*` 工具）、**哪些手被绑住**
-> （五层闸门 + fail-closed 守卫）、**她戴哪张面具**（`qq-chat` / `qq-chat-v2` 两代 preset）、
+> 这份文档回答：**agent 的手从哪来**（四个 MCP server + 39 个 `qq_*` + 2 个 VRChat 工具）、**哪些手被绑住**
+> （五层闸门 + fail-closed 守卫）、**她戴哪张面具**（`qq-chat` / `qq-chat-v2` / `vrchat` 三套 preset）、
 > **这些是怎么装进 DSH 的**。
 > **最后核对**：2026-10-26（全仓库逐行梳理）。配套阅读：总纲 [ARCHITECTURE.md](ARCHITECTURE.md) · 边界 [BOUNDARIES.md](BOUNDARIES.md) · 索引 [../README.md](../README.md)。
 
@@ -18,15 +18,17 @@
 
 ---
 
-## 1. 三个 MCP server
+## 1. 四个 MCP server
 
 | server | 入口 | 工具 | 挂载 | 边界 |
 | --- | --- | --- | --- | --- |
 | `snowluma` | `src/mcp-snowluma-safe.js`（1,410 行） | 39 个 `qq_*` | `~/.dsh/profiles/<profile>/cordis.patch.yml`（`setup-dsh.mjs` 写入） | 发送必须命中白名单；会话绑定 `x-agent-token`；工具开关逐项可控 |
 | `snowluma-host` | `src/mcp-host-server.js`（93 行） | `snowluma_status` | 同上 | **只读探活**；v0.1.5 起移除了 `start_snowluma`/`stop_snowluma` |
 | `web-search-safe` | `src/mcp-web-search-safe.js`（92 行） | `web_search`、`web_fetch` | 同上 | 只读；禁内网/环回/CGNAT；DNS 解析后逐地址校验；重定向每跳复核 |
+| `vrchat` | `src/mcp-vrchat.js`（148 行，2026-11-08） | `vrchat_observe`、`vrchat_status` | 同上 | 只读/截图；走插件回环 token；只截 VRChat 游戏窗口；**只有 vrchat preset 的白名单放行** |
 
-三者都是 **stdio** transport，由 DSH 的 MCP 客户端按 profile 配置拉起，进程生命周期归 DSH 管。
+四者都是 **stdio** transport，由 DSH 的 MCP 客户端按 profile 配置拉起，进程生命周期归 DSH 管。
+`vrchat` 的工具面只在 `vrchat` preset 里可用；QQ 两个 preset 的执行期白名单不放行 `mcp__vrchat__*`。
 
 > 为什么要把 host 单独拆出来：SnowLuma 的登录态查询（`get_login_info`）与"操控进程"是两类能力，
 > 前者无副作用、后者触碰 EULA §5.4。拆成两个 server 后，MCP 配置里可以只挂前者的能力。
@@ -191,7 +193,7 @@ plugins/surfcore/presets/<preset>.patch.yml                    ← 生成物（�
         │  scripts/setup-dsh.mjs（幂等）
         ▼
 ~/.dsh/profiles/<profile>/package.json       → 注册 bundle: surfcore（link: 依赖）
-~/.dsh/profiles/<profile>/cordis.patch.yml   → 挂三个 MCP server + 两条 preset 行
+~/.dsh/profiles/<profile>/cordis.patch.yml   → 挂四个 MCP server + 三条 preset 行
 ```
 
 - **为什么需要生成器**：DSH 0.1.7 起 preset 不再是目录，而是一行 loader，

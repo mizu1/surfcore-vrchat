@@ -23,6 +23,7 @@
    characters/<id>/                  ← 角色包：人格卡 + 记忆卡 + B站 行为账本
    memory/                           ← 当前角色的记忆卡（有角色时在角色包里）
    pet/                              ← 桌宠发现文件与令牌
+   vrchat/                           ← VRChat 发现文件/令牌/截图/outbox/状态（2026-11-08）
    bili/credentials.json, owner-credentials.json
    backups/  plugin.log  audit.jsonl
 
@@ -280,6 +281,10 @@
 | `pet/host-token` 🔒 | 插件 | 插件 | 24B 随机令牌（`0600`） |
 | `pet/focus.json` | 插件/桌宠 | 插件/桥接/桌宠 | **专注模式的单一真相** |
 | `pet/chat/history-<role>.json` | 插件 | 插件 | 桌宠对话历史（按角色） |
+| `vrchat/state.json` | 插件（每 5 秒心跳） | 插件/桥接 | VRChat 进程 PID/前台/当前会话/最近错误；桥接只在**主人私聊**读它加提示 |
+| `vrchat/host.json` + `host-token` 🔒 | 插件（每 2 分钟） | MCP / 注入器 | 本地接口发现文件：baseUrl + token + api + sessionId；令牌 `0600` |
+| `vrchat/outbox.jsonl` | 插件 | 注入器 | AI 在 VRChat 会话里的回复（`/events` 增量读；>2MB 轮转 `.1`） |
+| `vrchat/shots/` | 插件 | 人 | 截图（最近 200 张，≥1280 宽 JPEG）；MCP 与 P 热键共用 |
 | `bili/credentials.json` 🔒 | B站 工具 | B站 工具 | 鱼的 cookie（`sessdata`/`bili_jct`/`buvid3`） |
 | `bili/owner-credentials.json` 🔒 | 工具 | 工具 | 主人的 B站 cookie（**只用于只读抓偏好**，绝不用于发评论） |
 | `token-budget.json`、`token-usage-daily.json`、`token-usage-state.json`、`token-alert.json` | 插件/工具 | 插件 | 每日额度、当日用量、事件水位、80% 提醒去重 |
