@@ -15,10 +15,10 @@
 ## 待发布
 
 ### 批次 2026-11-08 04:10 · VRChat 第一步：看见世界（实验）
-<!-- release-batch: start=2026-11-08T03:20+08:00 end=2026-11-08T04:10+08:00 commits=4ace8bc..9885bed -->
+<!-- release-batch: start=2026-11-08T03:20+08:00 end=2026-11-08T04:56+08:00 commits=4ace8bc..c49bb7a -->
 
-**覆盖提交**：`4ace8bc`（主体）、`81a2faa`（关闭态/冒烟补强）、`41f3184`（会话生命周期/隐私）、`9885bed`（陌生人场景）；
-分支 `feat/vrchat-vision`，基于 `main` @ `0ce8580`；未合 dev/main。
+**覆盖提交**：`4ace8bc`（主体）、`81a2faa`（关闭态/冒烟补强）、`41f3184`（会话生命周期/隐私）、`9885bed`（陌生人场景）、
+`c49bb7a`（真机修复：prompt signal + P 热键截获）；分支 `feat/vrchat-vision`，基于 `main` @ `0ce8580`；未合 dev/main。
 **建议**：**0.9.0（minor，实验功能）**——新增平台与会话类型；不改现有 QQ/B站/桌宠行为。
 **改动层级**：实现层 + 新接口（新 MCP、新 preset、新 unified 配置段 `vrchat`、新本地 API）；现有接口向后兼容。
 
@@ -56,10 +56,17 @@ powershell .../vrchat-capture.ps1 -Target screen  # 1920×1080 → 1280×720 ~10
 - MCP：host.json 缺失/失败 → 工具返回可行动文案；`/observe` 保留 code/hint。
 - 接口：统一 `{ok:false, code, error, hint}`；401/403/415/404 都有 code。
 
+**真机实测（2026-11-08 04:40，VRChat PID 6208/20120）**：
+- 监视器能检测进程/PID、能按 P 截图（`~/.dsh/surfcore/vrchat/shots/` 有 ~70KB JPEG，全屏正常）；
+- 但首轮 prompt 抛 `throwIfAborted`（DSH rc.5 签名要求 signal），已修 `c49bb7a`；
+- 按 P 会同时打开 VRChat 表情菜单，已改用 `RegisterHotKey` 截获（只在游戏前台注册）。
+- 修复后**尚未重启 DSH 复验**“新会话自动出现并开始回合 / 截图里没有菜单”。
+
 **没验证 / 风险**：
-- 真实 VRChat 客户区截图（多屏/DPI/独占全屏）未验；先切窗口/无边框。
-- 新 preset/MCP 在真实 DSH 的装配未验（需 `setup-dsh.mjs` + 重启）。
-- P 可能与 VRChat 自带键位冲突；配置可改单字符键。
+- 修复后的真实回合与 P 截图（需重启 DSH 后再验一次）。
+- 新 preset/MCP 已在 desktop profile 安装，但插件修复代码尚未在运行中的 DSH 里加载。
+- P 现在会在 VRChat 前台被截获：不能在该窗口文本框里打字母 P；需要打字就改 `vrchat.hotkey.key`（如 F9）。
+- 多屏/DPI/独占全屏只验了本次全屏（正常）；其它组合仍需实机。
 - 没有自动归档旧会话（每个进程一条，长期会积累）。
 - 语音输入/输出、chatbox/OSC、世界名解析未做。
 
