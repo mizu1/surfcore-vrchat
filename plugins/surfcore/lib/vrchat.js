@@ -656,6 +656,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   async function handleHotkey(key = config.hotkey.key) {
+    if (!config.enabled) return disabledResult();
     const pressedAt = Date.now();
     if (!shouldAcceptHotkey(lastHotkeyAt, pressedAt, config.hotkey.minGapMs)) return { ok: true, skipped: 'throttled' };
     lastHotkeyAt = pressedAt;
@@ -771,8 +772,13 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       });
       child.on('exit', (code, signal) => {
         watcherChild = null;
+        if (disposed) {
+          // 插件卸载时主动 kill 会走到这里；不要把 SIGTERM 记成“异常退出”。
+          watcher = { ...watcher, running: false, lastError: '' };
+          return;
+        }
         watcher = { ...watcher, running: false, lastExitCode: code ?? null, lastError: stderrTail.trim() || (signal ? `signal ${signal}` : `exit ${code}`) };
-        if (!disposed) scheduleWatcherRestart(watcher.lastError);
+        scheduleWatcherRestart(watcher.lastError);
       });
       // 稳定运行 30 秒后把退避重置，避免偶发一次崩溃后永远等 30 秒。
       const stabilize = setTimeout(() => { restartDelay = ONE_SECOND; }, 30000);
@@ -786,6 +792,15 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   // ── 对外 ────────────────────────────────────────────────────────────────
+  function disabledResult() {
+    return {
+      ok: false,
+      code: 'vrchat.disabled',
+      error: 'VRChat 接入已关闭',
+      hint: '把 ~/.dsh/surfcore/config.json 的 vrchat.enabled 设为 true，然后重启 DSH',
+    };
+  }
+
   function status() {
     return summarizeVrchatStatus({
       config,
@@ -798,6 +813,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   async function attach({ pid = 0, force = false } = {}) {
+    if (!config.enabled) return disabledResult();
     const targetPid = Number(pid) || 0;
     const snapshot = tracker.snapshot();
     try {
@@ -827,6 +843,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   async function say(text) {
+    if (!config.enabled) return disabledResult();
     const body = String(text ?? '').trim();
     if (!body) return { ok: false, code: 'vrchat.empty-text', error: '文本为空', hint: '传一段非空文本再试' };
     const snapshot = tracker.snapshot();
@@ -837,6 +854,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   async function observe({ target = config.capture.target, requireForeground = config.capture.requireForeground } = {}) {
+    if (!config.enabled) return disabledResult();
     const shot = await capture({ target, requireForeground });
     return { ok: true, image: { mimeType: shot.mimeType, data: shot.base64 }, meta: { width: shot.width, height: shot.height, bytes: shot.bytes, pid: shot.pid, foreground: shot.foreground } };
   }

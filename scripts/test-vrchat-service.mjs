@@ -129,6 +129,25 @@ try {
   ok(bad.status().lastError.includes('preset'), '失败写进 status.lastError（用户在 /status 看得到）');
   bad.dispose();
 
+  console.log('## 7. enabled=false：接口一律拒绝，不给“关掉了还能悄悄开”的后门');
+  fs.writeFileSync(path.join(tmp, 'surfcore', 'config.json'), JSON.stringify({ vrchat: { enabled: false } }), 'utf8');
+  const off = createVrchatService({
+    ctx,
+    stateDir: path.join(tmp, 'surfcore3'),
+    currentDshUrl: () => 'http://127.0.0.1:1234',
+    pluginLog: () => {},
+    version: 'test',
+  });
+  off.start();
+  const offAttach = await off.attach({ pid: 999 });
+  ok(offAttach.ok === false && offAttach.code === 'vrchat.disabled', '关闭后 attach → vrchat.disabled');
+  ok(offAttach.hint.includes('vrchat.enabled'), '关闭后 hint 指向 config 键');
+  const offSay = await off.say('hi');
+  ok(offSay.ok === false && offSay.code === 'vrchat.disabled', '关闭后 say → vrchat.disabled');
+  const offObserve = await off.observe({ target: 'screen' });
+  ok(offObserve.ok === false && offObserve.code === 'vrchat.disabled', '关闭后 observe → vrchat.disabled（不偷偷截图）');
+  off.dispose();
+
   svc.dispose();
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
