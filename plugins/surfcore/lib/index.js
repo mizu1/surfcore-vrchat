@@ -2871,6 +2871,8 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
       }
       if (suffix === '/observe') {
         try {
+          // 设置页刚保存就来测试：强制重读一次，别让 5 秒缓存用旧截图参数。
+          vrchat.reloadConfig();
           const result = await vrchat.observe({
             target: body.target,
             requireForeground: body.requireForeground === undefined ? undefined : body.requireForeground === true,

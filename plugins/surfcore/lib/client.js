@@ -7831,7 +7831,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
     // ── VRChat（2026-11-08：看见世界）────────────────────────────────────────
     // 只做“接入/看状态/测试截图/换新对话”；人设和说话规则在 dsh/agent-presets/vrchat/，
     // 不放在这里，避免用户以为改设置页就能改人设。
-    function VrchatTab({ unified, setUnified, overview, toast }) {
+    function VrchatTab({ unified, setUnified, overview, toast, dirty }) {
       useStyleOnce();
       const [st, setSt] = useState(null);
       const [shot, setShot] = useState(null);
@@ -7898,6 +7898,8 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
       const enabled = cfg.enabled !== false;
       const active = status.active === true;
       return h("div", null,
+        dirty ? h("div", { className: "qbw-warnbox", style: { marginBottom: "8px" } },
+          "有改动还没保存：测试截图 / 重启监视器会使用旧配置。先点底部「保存」，再操作。") : null,
         h("div", { className: "qbw-infobox" },
           "VRChat 是独立场景：检测到新进程会自动开一条 DSH 会话；每次新进程 = 新对话。",
           "AI 只能通过 vrchat_observe 看游戏窗口，看不到桌面；你按 P 可以把眼前画面直接递给她。"),
@@ -7912,9 +7914,9 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
           kv("截图", `${capture.maxWidth || 1280}px · ${capture.format || "jpeg"} · 质量 ${capture.quality || 82}`),
           status.lastError ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, status.lastError) : null,
           h("div", { className: "qbw-actions" },
-            h(Btn, { disabled: !!busy || !enabled, onClick: testShot, title: "使用已保存的截图参数；改了参数先点底部保存" }, busy === "shot" ? "截图中…" : "测试截图"),
+            h(Btn, { disabled: !!busy || !enabled || !!dirty, onClick: testShot, title: dirty ? "先点底部保存，测试截图会使用旧参数" : "使用已保存的截图参数" }, busy === "shot" ? "截图中…" : "测试截图"),
             h(Btn, { kind: "qbw-btn2", disabled: !!busy || !active, onClick: newSession }, busy === "attach" ? "创建中…" : "开新对话"),
-            h(Btn, { kind: "qbw-btn2", disabled: !!busy, onClick: restartWatcher }, busy === "watcher" ? "重启中…" : "重启监视器"),
+            h(Btn, { kind: "qbw-btn2", disabled: !!busy || !!dirty, onClick: restartWatcher, title: dirty ? "先点底部保存，再重启监视器" : "改完热键 key 后点它" }, busy === "watcher" ? "重启中…" : "重启监视器"),
             h(Btn, { kind: "qbw-btn2", disabled: !!busy, onClick: openShots }, "打开截图目录")),
           shot ? h("div", { style: { marginTop: "10px" } },
             h("img", {
@@ -8258,7 +8260,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
         if (tab === "watch") return h(WatchTab, { busy, setBusy, toast: notify, goTab: setTab });
         if (tab === "voice") return h(VoiceTab, { toast: notify, qq: normalizedQq, setQq: setQqPath, onSave: save, busy, onResource: () => setResourceOpen(true) });
         if (tab === "pet") return h(PetTab, { toast: notify, unified, setUnified: setUnifiedPath });
-        if (tab === "vrchat") return h(VrchatTab, { toast: notify, unified, setUnified: setUnifiedPath, overview });
+        if (tab === "vrchat") return h(VrchatTab, { toast: notify, unified, setUnified: setUnifiedPath, overview, dirty });
         if (tab === "memory") return h(MemoryTab, { qq: normalizedQq, unified, setUnified: setUnifiedPath, overview, busy, setBusy, toast: notify, reload, onResource: () => setResourceOpen(true) });
         if (tab === "align") return h(AlignTab, { busy, setBusy, toast: notify, reload });
       if (tab === "extensions") return h(ExtensionsTab, { busy, setBusy, toast: notify, reload });
