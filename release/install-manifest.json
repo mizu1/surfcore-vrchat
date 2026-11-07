@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "version": "0.8.9",
   "source": "git:HEAD",
-  "generatedAt": "2026-11-07T23:41:55.671Z",
+  "generatedAt": "2026-11-07T23:45:35.098Z",
   "files": {
     ".gitignore": "d9e82590cbbd60ac76a76b9af90150aac6322a265d3f23dba48cf79ee055bcb2",
     ".npmrc": "a093bb2fed59d699b7f9a62a5203cc196054c624e9c39c6d908c9e7db5dd2464",
@@ -501,7 +501,7 @@
     "scripts/scan-dsh-tool-names.mjs": "57ac2aafcffaa1ad6af56530f3b5373f0b684953511156f2b3907e0982b2c2cb",
     "scripts/send-test-group.mjs": "4f9974dc5df7443563d464043d30b8421add3945e81a259f2a9270c34ce4d5c8",
     "scripts/send-voice.mjs": "f232b434e42b1943ec9a06de732968a9b317a9eb44558a7ac53bc40762514938",
-    "scripts/setup-dsh.mjs": "b56860933be57796bd54968122c004e62283cce2870fda8ad53b65d144660504",
+    "scripts/setup-dsh.mjs": "39b64aaabeeef373dc68e79168905cf286f07df6e489b890f7b1091607d3d560",
     "scripts/stop-qq-bot.ps1": "ef0df1b40b9104a48f2d8a358cb73cff30fe86b5e649fc0da2bc2fb96b7ad6ac",
     "scripts/sync-dsh-port.mjs": "08a64ddcfbfc510d82619957d080c93caab9c666f3c3f910d5e8860358bf5e54",
     "scripts/tag-stickers.mjs": "c4b735b1213ccac8008427b953c2549f8134dce74250fadc85870f4db58a35d4",
