@@ -193,6 +193,7 @@ console.log('## 9. 桥接接线（静态）与 PowerShell 脚本');
   ok(bridge.includes('withVrchatContext'), '桥接有 VRChat 上下文函数');
   ok((bridge.match(/const composedPrompt = withVrchatContext/g) || []).length >= 2, '两条投递路径都接上了（一代/二代）');
   ok(bridge.includes("startsWith('private:')"), '只对私聊注入');
+  ok(bridge.includes('!cfg.ownerQQ'), '没配主人时不注入（避免向所有私聊泄露主人在玩游戏）');
   ok(bridge.includes('noticeInPrivateChat !== false'), '尊重统一配置开关');
 
   for (const name of ['vrchat-watch.ps1', 'vrchat-capture.ps1']) {

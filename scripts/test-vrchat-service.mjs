@@ -107,6 +107,9 @@ try {
   ok(swapped.pid === 5678 && created.length === 2, '第二个进程建第二条会话');
   ok(created[1].sessionId !== created[0].sessionId, '会话 id 不同');
   ok(cancelled.some((item) => item.sessionId === created[0].sessionId), '旧会话收到 cancel（不删历史）');
+  const forced = await svc.attach({ pid: 5678, force: true });
+  ok(forced.attached === 'force' && created.length === 3, 'force：同一 PID 也开新会话');
+  ok(cancelled.some((item) => item.sessionId === created[1].sessionId), 'force 前取消上一条会话的在途回合');
 
   console.log('## 6. 缺 preset 时 fail-closed，并给可执行 hint');
   const badCtx = {

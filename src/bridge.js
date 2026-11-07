@@ -3221,7 +3221,8 @@ async function main() {
     if (!text || text.includes('【VRChat】')) return promptText;
     const rawKey = String(key ?? '');
     if (!rawKey.startsWith('private:')) return promptText;
-    if (cfg.ownerQQ && rawKey !== `private:${cfg.ownerQQ}`) return promptText;
+    // 没配主人时不知道“谁有权限知道主人在玩游戏”，一律不注入（隐私优先）。
+    if (!cfg.ownerQQ || rawKey !== `private:${cfg.ownerQQ}`) return promptText;
     const notice = vrchatNoticeForOwner();
     return notice ? `${notice}\n\n${promptText}` : promptText;
   }

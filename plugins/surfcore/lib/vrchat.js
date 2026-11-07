@@ -371,7 +371,12 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       );
     }
     if (sessionId) {
-      try { await ctl.cancel?.({ sessionId }); } catch {}
+      const previous = sessionId;
+      // 先把本地指针清掉：create 失败时不能继续把旧（已 cancel）的会话当成可用会话。
+      sessionId = '';
+      sessionPid = 0;
+      setState({ sessionId: '' });
+      try { await ctl.cancel?.({ sessionId: previous }); } catch {}
     }
     const role = roleInfo();
     sessionCharacterId = role.id || '';
@@ -830,7 +835,8 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
         return { ok: false, code: 'vrchat.not-running', error: '没有检测到 VRChat 进程', hint: '先启动 VRChat；或调用 /attach 时带上 pid' };
       }
       if (force && (snapshot.pid || targetPid)) {
-        await ensureSession(snapshot.pid || targetPid, 'service-attach');
+        // force = 同一 PID 也要换新对话：直接走 createSessionFor（它会先 cancel 旧会话）。
+        await createSessionFor(snapshot.pid || targetPid, 'service-attach');
         return { ok: true, ...status(), attached: 'force' };
       }
       if (!sessionId && snapshot.pid) await ensureSession(snapshot.pid, 'service-attach');
