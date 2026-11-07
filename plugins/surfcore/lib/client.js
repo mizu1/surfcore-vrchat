@@ -7838,6 +7838,8 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
       const [asrTest, setAsrTest] = useState(null);
       const [earDevices, setEarDevices] = useState(null);
       const [earMsg, setEarMsg] = useState("");
+      const [voiceDevices, setVoiceDevices] = useState(null);
+      const [voiceMsg, setVoiceMsg] = useState("");
       const [err, setErr] = useState("");
       const [busy, setBusy] = useState("");
       const cfg = unified?.vrchat && typeof unified.vrchat === "object" ? unified.vrchat : {};
@@ -7845,6 +7847,8 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
       const hotkey = cfg.hotkey && typeof cfg.hotkey === "object" ? cfg.hotkey : {};
       const asr = cfg.asr && typeof cfg.asr === "object" ? cfg.asr : {};
       const ear = cfg.ear && typeof cfg.ear === "object" ? cfg.ear : {};
+      const osc = cfg.osc && typeof cfg.osc === "object" ? cfg.osc : {};
+      const voiceOut = cfg.voiceOut && typeof cfg.voiceOut === "object" ? cfg.voiceOut : {};
       const status = st ?? overview?.vrchat ?? {};
       const watcher = status.watcher && typeof status.watcher === "object" ? status.watcher : {};
       const pathOf = (path) => (Array.isArray(path) ? path : String(path).split("."));
@@ -7929,6 +7933,34 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
 
       useEffect(() => { void loadEarDevices(); }, []);
 
+      const loadVoiceDevices = async () => {
+        setBusy("voice-devices");
+        setVoiceMsg("");
+        try {
+          const r = await api("/vrchat/voice-devices");
+          if (r?.ok) {
+            const list = Array.isArray(r.devices) ? r.devices : [];
+            setVoiceDevices(list);
+            if (!list.length) setVoiceMsg("没枚举到输出设备；确认 VB-Cable 已安装，或点「安装耳朵依赖」后重试。");
+          } else {
+            setVoiceDevices([]);
+            setVoiceMsg(`${r?.error || "枚举失败"}${r?.code ? `（${r.code}）` : ""}${r?.hint ? `\n下一步：${r.hint}` : ""}`);
+          }
+        } catch (e) {
+          setVoiceDevices([]);
+          setVoiceMsg(`${e.message}${e.hint ? `\n下一步：${e.hint}` : ""}`);
+        } finally { setBusy(""); }
+      };
+      const testChatbox = () => act("chatbox-test", () => api("/vrchat/chatbox-test", {
+        method: "POST",
+        body: { text: "SurfCore OSC 测试：聊天框已连通。" },
+      }), "✓ 已发送（UDP 无回执）");
+      const testVoice = () => act("voice-test", () => api("/vrchat/voice-test", {
+        method: "POST",
+        body: { text: "你好，我是 SurfCore 的 VRChat 语音测试。" },
+      }), "✓ 语音测试已播放");
+      useEffect(() => { void loadVoiceDevices(); }, []);
+
       const kv = (key, value) => h("div", { className: "qbw-kv", key }, h("span", null, key), h("span", null, value));
       const field = (label, hint, path, extra = {}) => h(Field, {
         f: { label, hint, ...extra },
@@ -7955,6 +7987,8 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
           kv("截图", `${capture.maxWidth || 1280}px · ${capture.format || "jpeg"} · 质量 ${capture.quality || 82}`),
           kv("语音识别", asr.enabled === false ? "已关闭" : (asr.url ? `${asr.url}${asr.autoScreenshot === false ? " · 不自动截图" : " · 自动截图"}` : "未配置地址")),
           kv("耳朵", ear.enabled === false ? "已关闭" : (status.ear?.running ? `听 ${status.ear.device || `设备 ${status.ear.index}`} · 已识别 ${status.ear.segments} 段` : `未运行${status.ear?.lastError ? `：${status.ear.lastError}` : ""}`)),
+          kv("OSC", osc.enabled === false ? "已关闭" : `${osc.host || "127.0.0.1"}:${osc.port || 9000}`),
+          kv("虚拟麦克风", voiceOut.enabled === false ? "已关闭" : `${voiceOut.device || "CABLE Input"}${status.voiceOut?.lastError ? " · 最近语音失败（已忽略）" : ""}`),
           status.lastError ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, status.lastError) : null,
           h("div", { className: "qbw-actions" },
             h(Btn, { disabled: !!busy || !enabled || !!dirty, onClick: testShot, title: dirty ? "先点底部保存，测试截图会使用旧参数" : "使用已保存的截图参数" }, busy === "shot" ? "截图中…" : "测试截图"),
@@ -8042,6 +8076,42 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
             status.ear?.running
               ? `运行中：${status.ear.device || `设备 ${status.ear.index}`} · 已识别 ${status.ear.segments} 段`
               : "未运行。VRChat 启动后会自动拉起；首次使用先点「安装耳朵依赖」。"),
+          h("div", { className: "qbw-group" }, "OSC / 聊天框与语音"),
+          field("启用 OSC 聊天框", "把要说的话打印到 VRChat chatbox；VRChat 设置里要开 OSC，默认端口 9000", ["osc", "enabled"], { kind: "switch" }),
+          h(Row, { label: "OSC 地址", hint: "VRChat 默认 127.0.0.1:9000；除非你改了 OSC 转发端口" },
+            h("input", {
+              className: "qbw-input",
+              value: osc.host || "",
+              placeholder: "127.0.0.1",
+              onChange: (e) => setV(["osc", "host"], e.target.value),
+            })),
+          field("OSC 端口", "VRChat 默认 9000", ["osc", "port"], { kind: "number", min: 1, max: 65535 }),
+          field("发送提示音", "chatbox 输入时 VRChat 本地提示音；不影响别人", ["osc", "notificationSound"], { kind: "switch" }),
+          h("div", { className: "qbw-actions" },
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "chatbox-test" || !!dirty, onClick: testChatbox, title: dirty ? "先保存再测试" : "发一条测试消息到 chatbox" },
+              busy === "chatbox-test" ? "发送中…" : "测试聊天框")),
+          field("启用虚拟麦克风语音", "把同一句话用 TTS 播放到 CABLE Input；VRChat 麦克风选 CABLE Output。语音失败只忽略，chatbox 不受影响", ["voiceOut", "enabled"], { kind: "switch" }),
+          h(Row, { label: "播放设备", hint: "要选 VB-Cable 的 CABLE Input（播放端）；不是 CABLE Output" },
+            h("select", {
+              className: "qbw-select",
+              value: voiceOut.device || "CABLE Input",
+              onChange: (e) => setV(["voiceOut", "device"], e.target.value),
+            },
+              ...(Array.isArray(voiceDevices) && voiceDevices.length
+                ? [
+                    h("option", { key: "auto", value: "CABLE Input" }, "CABLE Input（自动匹配）"),
+                    ...voiceDevices.map((d) => h("option", { key: d.index, value: String(d.index) }, `${d.name}${d.default ? "（默认）" : ""}`)),
+                  ]
+                : [h("option", { key: "fallback", value: voiceOut.device || "CABLE Input" }, voiceOut.device || "CABLE Input")]))),
+          field("语音音量", "默认 1.0；VRChat 里太小声/太大声就调", ["voiceOut", "volume"], { kind: "number", min: 0.1, max: 2, step: 0.1 }),
+          h("div", { className: "qbw-actions" },
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "voice-devices", onClick: loadVoiceDevices }, busy === "voice-devices" ? "枚举中…" : "刷新播放设备"),
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "voice-test" || !!dirty, onClick: testVoice, title: dirty ? "先保存再测试" : "合成一句测试语音并播放到虚拟麦克风" },
+              busy === "voice-test" ? "合成/播放中…" : "测试语音")),
+          voiceMsg ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, voiceMsg) : null,
+          status.voiceOut?.lastError ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, `最近语音失败（已忽略）：${status.voiceOut.lastError}`) : null,
+          h("div", { className: "qbw-hint", style: { marginTop: "4px" } },
+            "TTS 用的是「语音」页的配置（voxd / 云端语音包）；语音模型没开或报错时，chatbox 仍然会发。"),
           h("div", { className: "qbw-group" }, "说话与隐私"),
           field("单条回复上限（字）", "默认 180；会念出来的场景要短", ["replyMaxChars"], { kind: "number", min: 20, max: 600, step: 10 }),
           field("主人私聊提示", "主人在 VRChat 时，QQ 主人私聊提示词带一句场景说明；群聊永远不加", ["noticeInPrivateChat"], { kind: "switch" }),

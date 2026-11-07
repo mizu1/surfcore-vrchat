@@ -5,36 +5,33 @@
 
 ---
 
-## 快照：2026-11-08 04:00（VRChat 第一步：看见世界；代码完成、未装机/未接真游戏）
+## 快照：2026-11-08 07:35（VRChat 第一步：看见 + 听见 + 说话；代码完成，待重启 DSH 装 UI）
 
 ### 当前事实
 
-- **分支/工作区**：`D:\ProgramProject\Python\surfcore-vrchat\surfcore` @ `main`（基线 `0ce8580` = v0.8.9 + 本批改动）。
-  live 插件 junction 指向本仓库；但 **profile 还没跑新 setup**，所以运行中的 DSH 里还没有 `vrchat` preset / `mcp-vrchat`。
+- **分支/工作区**：`D:\ProgramProject\Python\surfcore-vrchat\surfcore` @ `feat/vrchat-vision`；live 插件 junction 指向本仓库。
 - **本批**：
-  - `src/vrchat-scene.js`（纯逻辑）+ 插件 `lib/vrchat.js` / `lib/vrchat-api.js`；
-  - `runtime/vrchat-watch.ps1`（进程/前台/P 键，一行一个 JSON）+ `runtime/vrchat-capture.ps1`（客户区截图→1280 JPEG）；
-  - `src/mcp-vrchat.js`（`vrchat_observe` / `vrchat_status`），setup 挂第 4 个 MCP；
-  - 新 preset `dsh/agent-presets/vrchat/` + `plugins/surfcore/vrchat-tool-guard.mjs` + 生成的 `presets/vrchat.patch.yml`；
-  - bridge 只在**主人私聊**注入“主人在 VRChat”提示；统一配置新增 `vrchat` 段（默认开）。
-- **测试**：`test-vrchat` / `test-vrchat-service` / `test-agent-preset-patches` / `test-audit-setup` /
-  `test-qq-tool-restrict-events` 全绿；`npm run test:audit` **156/156**（刚好等于当前 tests[] 长度）。
-  注意：`test-setup-dsh-idempotent.mjs` 在本机因为找不到 `dsh.cmd`（PATH 被夹具清空）会回滚失败，属**环境性已知**，
-  不在 `test:audit` 里；用有 dsh CLI 的终端跑才有意义。
-- **未验证**：真实 VRChat 窗口截图（多屏/DPI/独占全屏）、新 preset 在真 DSH 里的装配、MCP 工具真实返回图像。
-  截图脚本已用 `-Target screen` 验证 PowerShell 链路（1920×1080 → 1280×720 / ~100KB JPEG）。
+  - 看见：`vrchat_observe` 截图、P 热键、每轮现场提示、新进程新会话；
+  - 听见：`runtime/vrchat-ear.py`（WASAPI Loopback 听扬声器 + VAD → `/vrchat-api/asr` → MOSS）；
+  - 说话：`src/vrchat-osc.js`（chatbox 9000）+ MCP `vrchat_say` + `runtime/vrchat-voice.py`（TTS → CABLE Input，失败忽略）；
+  - 设置页 VRChat：ASR 地址/测试、耳朵设备/阈值、OSC 地址/端口/测试、虚拟麦克风设备/音量/测试。
+- **测试**：`npm run test:audit` **157/157**；VRChat 四个回归（`test-vrchat` / `-service` / `-mcp` / `-asr`）全绿；
+  真实 MOSS `zh.mp3` 转写、真实 UDP OSC、Python 播放 `CABLE Input` 均手工验证。
+- **未验证**：重启 DSH 后的真机 UI、VRChat chatbox 实际显示、TTS 需要用户先在「设置 → 语音」开启并启动 voxd/云端。
+- **已知**：当前这台机器没有 `socialV2.voice.tts` 配置、voxd 8765 未监听，所以现在只会发 chatbox，语音按设计忽略。
 
 ### 下一步（按顺序）
 
-1. `node scripts/setup-dsh.mjs desktop` → **重启 DSH**（新 preset/MCP 只在启动时装配）；
-2. 启动 VRChat：`plugin.log` 应出现 `[vrchat] 监视器已启动` → `新会话 vrchat-...`；DSH 会话列表出现新会话；
-3. 确认 VRChat 在前台，按 P：会话里应出现一张图 + 模型对画面的描述；模型不能声称看到桌面；
-4. 关闭 VRChat：`/status` 的 `active=false`，watcher 仍 running；再启动游戏应开**新**会话；
-5. 下一步接 `DSH_vrchat_agent` 的 ASR → `POST /dsh-surfcore/vrchat-api/say`；回复先看 `/events` 或 DSH 会话。
+1. **重启 DSH**（新 MCP 工具 `vrchat_say`、新 UI、`/speak` 只在启动时装配）；
+2. VRChat 已开且 OSC Enabled（UDP 9000 已监听）→ 设置页 VRChat：
+   - 耳朵应显示「运行中 · 已识别 N 段」；
+   - 点「测试聊天框」→ 游戏 chatbox 出现测试文字；
+   - 想听语音：先到「设置 → 语音」开 TTS、启动 voxd，再点「测试语音」；
+3. DSH VRChat 会话里让模型调用 `vrchat_say`，确认 chatbox + 语音（若有）+ 不重复最终文本。
 
 ### 回滚
 
-- 只关功能：`~/.dsh/surfcore/config.json` 的 `vrchat.enabled=false` → 重启 DSH；
+- 只关功能：`~/.dsh/surfcore/config.json` 的 `vrchat.enabled=false` / `osc.enabled=false` / `voiceOut.enabled=false`；
 - 装机回滚：恢复 `~/.dsh/profiles/<profile>/cordis.patch.yml.bak-*`，删 `mcp-vrchat` / `preset-vrchat` 行，重启；
 - 代码：revert 本批提交（含生成的 `presets/vrchat.patch.yml`）。
 

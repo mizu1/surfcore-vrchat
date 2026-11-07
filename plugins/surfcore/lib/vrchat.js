@@ -22,6 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import dgram from 'node:dgram';
 import { execFile, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import {
@@ -47,12 +48,15 @@ import { resolvePersonaFile } from './persona.js';
 import { memoryCardPromptBlock } from './memory-card.js';
 import { readCurrentCharacter, readPersonaLayerText } from '../../../src/character-persona.js';
 import { buildPersonaIdentity, personaNameFromCard } from '../../../src/persona-identity.js';
+import { synthesizeToFile } from '../../../src/voice-tts.js';
+import { buildChatboxMessage, buildTypingMessage, encodeOscMessage } from '../../../src/vrchat-osc.js';
 import { PLUGIN_ROOT } from './paths.js';
 
 const RUNTIME_DIR = path.join(PLUGIN_ROOT, 'runtime');
 const WATCH_SCRIPT = path.join(RUNTIME_DIR, 'vrchat-watch.ps1');
 const CAPTURE_SCRIPT = path.join(RUNTIME_DIR, 'vrchat-capture.ps1');
 const EAR_SCRIPT = path.join(RUNTIME_DIR, 'vrchat-ear.py');
+const VOICE_SCRIPT = path.join(RUNTIME_DIR, 'vrchat-voice.py');
 const API_PREFIX = '/dsh-surfcore/vrchat-api';
 const HOST_FILE_VERSION = 1;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -149,6 +153,8 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   let earRestartTimer = null;
   let earRestartDelay = ONE_SECOND;
   let earStderr = '';
+  const voiceDir = path.join(root, 'voice');
+  let voiceState = { lastError: '', lastAt: '', lastDevice: '', lastMs: 0 };
   let heartbeatTimer = null;
   let hostTimer = null;
   let disposed = false;
@@ -1022,6 +1028,180 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     });
   }
 
+  // ── 说话：OSC chatbox + TTS 到虚拟麦克风 ────────────────────────────────
+  function sendOscPacket(packet) {
+    return new Promise((resolve, reject) => {
+      const socket = dgram.createSocket('udp4');
+      let settled = false;
+      const done = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        try { socket.close(); } catch {}
+        fn(value);
+      };
+      const timer = setTimeout(() => done(reject, codedError('vrchat.osc-timeout', 'OSC 发送超时', '确认 VRChat OSC 已开启、端口正确')), 3000);
+      timer.unref?.();
+      socket.once('error', (error) => {
+        clearTimeout(timer);
+        done(reject, codedError('vrchat.osc-send-failed', `OSC 发送失败：${String(error?.message ?? error).slice(0, 160)}`, `确认 ${config.osc.host}:${config.osc.port} 可达`));
+      });
+      socket.send(packet, config.osc.port, config.osc.host, (error) => {
+        clearTimeout(timer);
+        if (error) done(reject, codedError('vrchat.osc-send-failed', `OSC 发送失败：${String(error?.message ?? error).slice(0, 160)}`, '确认 VRChat OSC 已开启、端口正确'));
+        else done(resolve, { bytes: packet.length });
+      });
+    });
+  }
+
+  /** 只发 chatbox，不碰语音；给测试按钮和 speak 共用。 */
+  async function sendChatbox(text) {
+    maybeReloadConfig();
+    if (!config.osc.enabled) {
+      return { ok: false, code: 'vrchat.osc-disabled', error: 'OSC 已关闭', hint: '设置页 VRChat → OSC 打开「启用 OSC」' };
+    }
+    if (!tracker.snapshot().active) {
+      return { ok: false, code: 'vrchat.not-running', error: 'VRChat 没在运行', hint: '启动游戏后再发 chatbox' };
+    }
+    const message = buildChatboxMessage(text, {
+      maxChars: config.osc.maxChars,
+      notificationSound: config.osc.notificationSound,
+    });
+    if (!message.text) {
+      return { ok: false, code: 'vrchat.chatbox-empty', error: '要发的话是空的', hint: '传一段非空文本' };
+    }
+    // typing 只是装饰，失败不阻断真正的输入。
+    try { await sendOscPacket(encodeOscMessage(buildTypingMessage(true).address, buildTypingMessage(true).args)); } catch {}
+    try {
+      const sent = await sendOscPacket(encodeOscMessage(message.address, message.args));
+      pluginLog(`[vrchat] OSC 已发 chatbox：${message.text.slice(0, 60)}${message.truncated ? '…' : ''}`);
+      return { ok: true, text: message.text, truncated: message.truncated, chars: message.chars, bytes: sent.bytes };
+    } catch (error) {
+      const code = String(error?.code || 'vrchat.osc-send-failed');
+      const hint = String(error?.hint || '确认 VRChat 设置里 OSC 已开启，端口 9000，且没有别的程序占用');
+      pluginLog('[vrchat] OSC 发送失败：', String(error?.message ?? error), `｜${hint}`);
+      return { ok: false, code, error: String(error?.message ?? error).slice(0, 240), hint };
+    }
+  }
+
+  function voiceTtsSettings() {
+    const cfg = readUnified()?.config ?? {};
+    const v = cfg?.socialV2?.voice ?? {};
+    const t = v?.tts ?? {};
+    const route = ['local', 'cloud'].includes(String(t.route)) ? String(t.route) : 'local';
+    const endpoints = {
+      local: String(t.endpoints?.local || 'http://127.0.0.1:8765'),
+      cloud: String(t.endpoints?.cloud || 'http://127.0.0.1:8767'),
+    };
+    return {
+      enabled: t.enabled === true,
+      route,
+      baseUrl: endpoints[route] || String(t.baseUrl || 'http://127.0.0.1:8765'),
+      timeoutMs: Math.min(180000, Math.max(3000, Number(t.timeoutMs) || 60000)),
+      character: String(t.character || ''),
+      cacheVersion: Number(t.cacheVersion) || 0,
+    };
+  }
+
+  function runVoicePlayback(file) {
+    return new Promise((resolve, reject) => {
+      if (!fs.existsSync(VOICE_SCRIPT)) {
+        reject(codedError('vrchat.voice-script-missing', '缺少语音播放脚本', '重新安装插件'));
+        return;
+      }
+      execFile(pythonExe(), [
+        '-u', VOICE_SCRIPT,
+        '--play', file,
+        '--vendor', earVendor,
+        '--device', String(config.voiceOut.device || 'CABLE Input'),
+        '--volume', String(config.voiceOut.volume),
+      ], { windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024, encoding: 'utf8' }, (error, stdout, stderr) => {
+        const line = String(stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).find((s) => s.startsWith('{'));
+        let data = null;
+        try { data = JSON.parse(line); } catch {}
+        if (data?.type === 'played' && data.ok === true) {
+          resolve({ ok: true, device: String(data.device || ''), ms: Number(data.ms) || 0 });
+          return;
+        }
+        const message = data?.error || stderr || error?.message || '播放失败';
+        reject(codedError(String(data?.code || 'vrchat.voice-play-failed'), String(message).slice(0, 300), '确认 VRChat 麦克风选的是 CABLE Output，输出设备选 CABLE Input'));
+      });
+    });
+  }
+
+  /** 语音失败只记录、不抛：chatbox 是主路径，语音是增强。 */
+  async function playVoice(text) {
+    maybeReloadConfig();
+    if (!config.voiceOut.enabled) {
+      return { ok: false, ignored: true, code: 'vrchat.voice-disabled', error: '虚拟麦克风语音已关闭' };
+    }
+    const tts = voiceTtsSettings();
+    if (!tts.enabled) {
+      return { ok: false, ignored: true, code: 'vrchat.voice-tts-disabled', error: '语音合成未开启（设置 → 语音 → TTS）' };
+    }
+    const spoken = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, config.voiceOut.maxChars);
+    if (!spoken) return { ok: false, ignored: true, code: 'vrchat.voice-empty', error: '要念的内容是空的' };
+    try {
+      const synth = await synthesizeToFile({
+        text: spoken,
+        character: tts.character,
+        baseUrl: tts.baseUrl,
+        timeoutMs: tts.timeoutMs,
+        cacheVersion: tts.cacheVersion,
+        outDir: voiceDir,
+      });
+      const played = await runVoicePlayback(synth.path);
+      voiceState = { lastError: '', lastAt: nowIso(), lastDevice: played.device, lastMs: played.ms };
+      pluginLog(`[vrchat] 语音已播放：${spoken.slice(0, 40)}…（${played.device || '未知设备'}，${played.ms}ms）`);
+      return { ok: true, durationMs: synth.durationMs, device: played.device, ms: played.ms, cached: synth.cached === true };
+    } catch (error) {
+      const message = String(error?.message ?? error).slice(0, 240);
+      voiceState = { ...voiceState, lastError: message, lastAt: nowIso() };
+      pluginLog('[vrchat] 语音失败（已忽略，chatbox 不受影响）：', message);
+      return { ok: false, ignored: true, code: String(error?.code || 'vrchat.voice-failed'), error: message };
+    }
+  }
+
+  async function speak({ text } = {}) {
+    maybeReloadConfig();
+    if (!config.enabled) return disabledResult();
+    const say = String(text ?? '').trim();
+    if (!say) return { ok: false, code: 'vrchat.empty-text', error: '要发的话是空的', hint: '传一段非空文本' };
+    const [chatbox, voice] = await Promise.all([sendChatbox(say), playVoice(say)]);
+    if (chatbox.ok !== true) {
+      return { ok: false, code: chatbox.code, error: chatbox.error, hint: chatbox.hint, chatbox, voice };
+    }
+    return { ok: true, text: say, chatbox, voice };
+  }
+
+  async function testVoice(text = '你好，我是 SurfCore 的 VRChat 语音测试。') {
+    const result = await playVoice(String(text ?? '').trim() || '你好，我是 SurfCore 的 VRChat 语音测试。');
+    return { ...result, ok: result.ok === true };
+  }
+
+  function listVoiceDevices() {
+    return new Promise((resolve) => {
+      if (!fs.existsSync(VOICE_SCRIPT)) {
+        resolve({ ok: false, code: 'vrchat.voice-script-missing', error: '缺少语音播放脚本', hint: '重新安装插件' });
+        return;
+      }
+      execFile(pythonExe(), ['-u', VOICE_SCRIPT, '--list-output', '--vendor', earVendor], {
+        windowsHide: true, timeout: 15000, maxBuffer: 1024 * 1024, encoding: 'utf8',
+      }, (error, stdout, stderr) => {
+        if (error) {
+          resolve({ ok: false, code: 'vrchat.voice-devices-failed', error: String(stderr || error.message).slice(0, 300), hint: '确认 Python 可用、耳朵依赖已安装' });
+          return;
+        }
+        const line = String(stdout ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).find((s) => s.startsWith('{'));
+        try {
+          const data = JSON.parse(line);
+          resolve({ ok: true, devices: Array.isArray(data.devices) ? data.devices : [] });
+        } catch {
+          resolve({ ok: false, code: 'vrchat.voice-devices-parse', error: '设备列表不是 JSON', hint: '看 plugin.log 的 [vrchat] 语音' });
+        }
+      });
+    });
+  }
+
   // ── 对外 ────────────────────────────────────────────────────────────────
   function disabledResult() {
     return {
@@ -1039,6 +1219,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       state: { ...state, active: state.active === true, foreground: state.foreground === true },
       watcher,
       ear,
+      voice: voiceState,
       sessionId,
       lastError,
       outbox: { count: outboxSeq },
@@ -1388,6 +1569,10 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     listEarDevices,
     installEarDeps,
     restartEar,
+    speak,
+    sendChatbox,
+    testVoice,
+    listVoiceDevices,
     capture,
     hotkey: handleHotkey,
     eventsSince,

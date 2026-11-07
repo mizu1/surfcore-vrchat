@@ -20,10 +20,12 @@
 - 新增 VRChat「耳朵」：VRChat 运行时用 WASAPI Loopback 听扬声器输出（不是麦克风），
   能量 VAD 切句后自动走 MOSS ASR；设置页可选设备、阈值、静音、最长段，安装依赖/重启监听；
   只在游戏进程存在时启动，退出即停。
+- 新增 VRChat「说话」：OSC chatbox（默认 9000）+ MCP `vrchat_say`；同一句话同时用
+  SurfCore TTS 播放到 CABLE Input（虚拟麦克风），语音失败自动忽略，chatbox 不受影响。
 
 ### 未做
 
-- chatbox/OSC 播报、世界名解析、真实 VRChat 端到端验收。
+- 世界名解析、真实 VRChat 端到端验收。
 
 ## [0.8.9] - 2026-11-07
 

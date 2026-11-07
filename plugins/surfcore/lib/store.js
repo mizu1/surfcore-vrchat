@@ -175,6 +175,20 @@ export const DEFAULT_UNIFIED = {
       maxSegmentMs: 15000,
       python: '',
     },
+    // 说话：VRChat OSC chatbox + TTS 播放到虚拟麦克风（VB-Cable CABLE Input）。
+    osc: {
+      enabled: true,
+      host: '127.0.0.1',
+      port: 9000,
+      maxChars: 144,
+      notificationSound: true,
+    },
+    voiceOut: {
+      enabled: true,
+      device: 'CABLE Input',
+      volume: 1,
+      maxChars: 120,
+    },
   },
   extensions: { enabled: true, disabled: [] },
   platforms: {

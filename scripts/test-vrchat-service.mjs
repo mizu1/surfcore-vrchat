@@ -8,9 +8,11 @@
 // 不碰真实 ~/.dsh：在 import 之前把 DSH_HOME/USERPROFILE 指到临时目录。
 // 不启 PowerShell：config.autoDetect=false，只测 attach/say/会话事件。
 import assert from 'node:assert/strict';
+import dgram from 'node:dgram';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { decodeOscMessage } from '../src/vrchat-osc.js';
 
 let failures = 0;
 const ok = (cond, label) => {
@@ -23,8 +25,17 @@ process.env.DSH_HOME = tmp;
 process.env.USERPROFILE = tmp;
 process.env.HOME = tmp;
 fs.mkdirSync(path.join(tmp, 'surfcore'), { recursive: true });
+const oscSocket = dgram.createSocket('udp4');
+await new Promise((resolve) => oscSocket.bind(0, '127.0.0.1', resolve));
+const oscPort = oscSocket.address().port;
+const oscPackets = [];
+oscSocket.on('message', (buf) => oscPackets.push(buf));
 fs.writeFileSync(path.join(tmp, 'surfcore', 'config.json'), JSON.stringify({
-  vrchat: { enabled: true, autoDetect: false },
+  vrchat: {
+    enabled: true,
+    autoDetect: false,
+    osc: { enabled: true, host: '127.0.0.1', port: oscPort },
+  },
 }), 'utf8');
 
 const { createVrchatService } = await import('../plugins/surfcore/lib/vrchat.js');
@@ -83,6 +94,25 @@ try {
   ok(first.includes('mcp__vrchat__vrchat_observe'), '首轮告诉模型用眼睛');
   ok(prompts[0].mode === 'queue' && prompts[0].requestId, 'prompt 带 mode=queue 与 requestId');
   ok(promptSignals.length === 1 && promptSignals[0] instanceof AbortSignal, 'prompt 传入了 AbortSignal（DSH 0.2.1-rc.5 必需，否则 throwIfAborted 崩溃）');
+
+  console.log('## 1.5 OSC chatbox 走真实 UDP');
+  const chatbox = await svc.sendChatbox('你好，VRChat');
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const decoded = oscPackets.map((buf) => {
+    try { return decodeOscMessage(buf); } catch { return null; }
+  }).filter(Boolean);
+  const input = decoded.find((msg) => msg.address === '/chatbox/input');
+  ok(chatbox.ok === true && chatbox.text === '你好，VRChat', 'sendChatbox 返回 ok 与截断后文本');
+  ok(input?.args?.[0] === '你好，VRChat' && input.args[1] === 1, 'UDP 收到 /chatbox/input 与文本');
+  ok(decoded.some((msg) => msg.address === '/chatbox/typing' && msg.args[0] === 1), '发送前先发 /chatbox/typing');
+
+  const spoken = await svc.speak({ text: '这句话只发 chatbox' });
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const spokenInput = oscPackets.map((buf) => {
+    try { return decodeOscMessage(buf); } catch { return null; }
+  }).filter(Boolean).filter((msg) => msg.address === '/chatbox/input').at(-1);
+  ok(spoken.ok === true && spokenInput?.args?.[0] === '这句话只发 chatbox', 'speak 在 TTS 未开启时仍发 chatbox');
+  ok(spoken.voice?.ok === false && spoken.voice?.ignored === true, 'TTS 未开启 → 语音失败被忽略（不拖垮 chatbox）');
 
   console.log('## 2. 后续说话不重复灌人格（省 token）');
   await svc.say('你好呀');
@@ -163,6 +193,7 @@ try {
 
   svc.dispose();
 } finally {
+  try { oscSocket.close(); } catch {}
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 

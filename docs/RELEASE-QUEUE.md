@@ -40,20 +40,26 @@
 - 耳朵：`runtime/vrchat-ear.py`（pyaudiowpatch WASAPI Loopback + 能量 VAD + 后台 POST 队列）；
   `vrchat.ear` 配置；VRChat 进程存在时自动启动、退出即停；设置页设备枚举/阈值/静音/最长段、
   安装依赖、重启耳朵；不需要麦克风，听的是扬声器输出。
+- 说话：`src/vrchat-osc.js`（OSC chatbox 编码/144 截断）；`vrchat.osc` + `vrchat.voiceOut` 配置；
+  `/dsh-surfcore/vrchat-api/speak`；MCP `vrchat_say`；`runtime/vrchat-voice.py` 把 TTS WAV
+  播放到 CABLE Input；语音失败 `ignored:true`，chatbox 不受影响；设置页测试聊天框/语音。
 - 文档：`docs/cases/2026-11-08-vrchat-vision-step1.md`、`docs/cases/2026-11-08-vrchat-asr-context.md`、
-  `docs/cases/2026-11-08-vrchat-ear-loopback.md`、`docs/guides/SUBSYSTEM-VRCHAT.md`；
-  README/CHANGELOG/ROADMAP/HANDOFF/FOLDER_MAP/索引同步。
+  `docs/cases/2026-11-08-vrchat-ear-loopback.md`、`docs/cases/2026-11-08-vrchat-osc-voice.md`、
+  `docs/guides/SUBSYSTEM-VRCHAT.md`；README/CHANGELOG/ROADMAP/HANDOFF/FOLDER_MAP/索引同步。
 
 **测过什么、结果**：
 ```text
-node scripts/test-vrchat.mjs           # 纯逻辑/接口/preset/setup 静态契约，全绿
-node scripts/test-vrchat-service.mjs   # 假 ctx：新进程→新会话→首轮人格/现场→outbox→换 PID→缺 preset fail-closed，全绿
-node scripts/test-vrchat-mcp.mjs       # 真 stdio MCP + 假插件：image 块 / code+hint / status，全绿
-node scripts/test-vrchat-asr.mjs       # 假 MOSS：WAV/PCM→上下文+prompt、失败提示、关闭，全绿
+node scripts/test-vrchat.mjs           # 纯逻辑/接口/preset/setup 静态契约 + OSC 编码/144 截断，全绿
+node scripts/test-vrchat-service.mjs   # 假 ctx + 真 UDP：chatbox/typing、TTS 未开启仍发 chatbox，全绿
+node scripts/test-vrchat-mcp.mjs       # 真 stdio MCP + 假插件：observe image、vrchat_say、语音失败忽略，全绿
+node scripts/test-vrchat-asr.mjs       # 假 MOSS：WAV/PCM→上下文+prompt、Python 耳朵 VAD selftest，全绿
 node scripts/test-agent-preset-patches.mjs  # 3 个 preset + 守卫裸说明符，全绿
 node scripts/test-audit-setup.mjs      # 第 4 个 MCP 幂等/回滚，PASS
 npm run test:audit                     # 157/157 scripts passed（exit 0）
 powershell .../vrchat-capture.ps1 -Target screen  # 1920×1080 → 1280×720 ~100KB JPEG，ok:true
+python .../vrchat-ear.py --selftest    # 合成音频切句，segments 非空
+python .../vrchat-voice.py --list-output / --play test.wav --device "CABLE Input"  # 播放 ok
+真机：UDP 9000 由 VRChat PID 监听；测试 chatbox 包已发出；假 voxd → WAV → CABLE Input 播放 650ms，ok
 ```
 注：`test-setup-dsh-idempotent.mjs` 在本机因 PATH 里没有 `dsh.cmd` 会被回滚（环境性），不在 `test:audit`。
 

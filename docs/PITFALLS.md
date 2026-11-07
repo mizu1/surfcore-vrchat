@@ -4087,3 +4087,38 @@ node scripts/test-vrchat-asr.mjs
 - 系统 Loopback 会录到所有应用（音乐/浏览器），只能靠设备选择、静音其它应用、阈值缓解；
 - 能量 VAD 不区分人声/音乐；MOSS 仍可能转写音乐；
 - 蓝牙设备切换/断连会让 PyAudio 报错，插件按退避重启耳朵。
+
+## #130（2026-11-08）VRChat 说话：chatbox 是 UDP，语音是另一条链路
+
+**现象**
+- 需求：OSC 默认 9000 + 发送消息工具，同时用 TTS 从虚拟麦克风播放；语音失败忽略。
+- 容易误判：把“UDP send 成功”当成“VRChat 已显示”；把 CABLE Input/Output 搞反；TTS 没起时把整条工具判失败。
+
+**机制**
+- OSC `chatbox/input` 走 UDP，没有 ACK；VRChat 没开 OSC 时包直接丢，本机 send 仍返回成功。
+- chatbox 上限 144 **字符**（Unicode 码点），不是字节；超出要截断。
+- VRChat 麦克风读 **CABLE Output**；TTS 必须写 **CABLE Input**（播放端）。写反了游戏里没有声音。
+- TTS 是 `socialV2.voice.tts`（voxd 8765 / 云端 8767），与 chatbox 独立；TTS 未开启/服务没起时只发 chatbox。
+
+**修法**
+- `src/vrchat-osc.js` 自己编码 OSC（字符串 4 字节对齐 + int32），`/chatbox/typing` 后发 `/chatbox/input`。
+- `vrchat_say` → `/speak`：`sendChatbox` 与 `playVoice` 并行；`playVoice` 所有异常收敛为
+  `{ok:false, ignored:true, code, error}`，`speak.ok` 只由 chatbox 决定。
+- `runtime/vrchat-voice.py` 用 pyaudiowpatch 枚举**输出**设备，默认名字 `CABLE Input`，也接受 index；
+  24k 单声道 WAV → 设备 48k/立体声。
+- 设置页有测试聊天框/测试语音；状态里带 `voiceOut.lastError`，但工具不因语音失败而失败。
+
+**验证**
+```text
+node scripts/test-vrchat.mjs          # OSC 编码/144 截断
+node scripts/test-vrchat-service.mjs  # 真 UDP：typing + input；TTS 未开启仍 chatbox
+node scripts/test-vrchat-mcp.mjs      # vrchat_say → /speak，语音失败忽略
+python plugins/surfcore/runtime/vrchat-voice.py --list-output
+python plugins/surfcore/runtime/vrchat-voice.py --play test.wav --device "CABLE Input"
+Get-NetUDPEndpoint -LocalPort 9000    # 应看到 VRChat PID
+```
+
+**教训**
+- **“发出去”和“对方收到”是两件事**：UDP/OSC 没有回执，失败提示要写清“是否显示取决于 VRChat OSC 开关”。
+- **语音是增强不是主路径**：先保证 chatbox，再把 TTS 当可忽略的旁路；否则一次 TTS 故障会让模型以为整条消息没发。
+- **虚拟麦克风是 Input/Output 两个端点**：播放端 CABLE Input、录音端 CABLE Output，文档和 UI 都要写死。

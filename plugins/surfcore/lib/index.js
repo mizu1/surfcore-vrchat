@@ -2864,6 +2864,10 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
         json(res, 200, await vrchat.listEarDevices());
         return;
       }
+      if (suffix === '/voice-devices' && method === 'GET') {
+        json(res, 200, await vrchat.listVoiceDevices());
+        return;
+      }
       if (method !== 'POST') {
         json(res, 405, { ok: false, code: 'vrchat.method-not-allowed', error: '只支持 POST', hint: '刷新页面后重试' });
         return;
@@ -2906,6 +2910,21 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
         vrchat.reloadConfig();
         vrchat.restartEar();
         json(res, 200, { ok: true, ...vrchat.status(), serverTime: Date.now() });
+        return;
+      }
+      if (suffix === '/speak') {
+        vrchat.reloadConfig();
+        json(res, 200, await vrchat.speak({ text: body.text }));
+        return;
+      }
+      if (suffix === '/chatbox-test') {
+        vrchat.reloadConfig();
+        json(res, 200, await vrchat.sendChatbox(body.text || 'SurfCore OSC 测试：聊天框已连通。'));
+        return;
+      }
+      if (suffix === '/voice-test') {
+        vrchat.reloadConfig();
+        json(res, 200, await vrchat.testVoice(body.text));
         return;
       }
       if (suffix === '/attach') {

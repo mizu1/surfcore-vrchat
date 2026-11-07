@@ -28,6 +28,7 @@ import {
   asrHealthUrl,
 } from '../src/vrchat-scene.js';
 import { normalizeAsrResult, buildAsrContextBlock, pcm16ToWav } from '../src/vrchat-asr.js';
+import { encodeOscMessage, decodeOscMessage, clampChatboxText, buildChatboxMessage } from '../src/vrchat-osc.js';
 import { createVrchatApiService } from '../plugins/surfcore/lib/vrchat-api.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -46,6 +47,8 @@ console.log('## 1. 配置收敛');
   ok(defaults.hotkey.key === 'P', '热键默认 P');
   ok(defaults.asr.enabled === true && defaults.asr.url.endsWith('/v1/audio/transcriptions'), 'ASR 默认开启并指向 MOSS 转写端点');
   ok(defaults.ear.enabled === true && defaults.ear.thresholdDb === -38 && defaults.ear.silenceMs === 700, '耳朵默认开启（-38dB / 700ms）');
+  ok(defaults.osc.enabled === true && defaults.osc.port === 9000, 'OSC 默认开启、端口 9000');
+  ok(defaults.voiceOut.enabled === true && defaults.voiceOut.device === 'CABLE Input', '语音默认播放到 CABLE Input');
   const dirty = normalizeVrchatConfig({
     enabled: 'yes',
     preset: '  custom  ',
@@ -183,6 +186,19 @@ console.log('## 6.5 ASR 结果收敛 / 上下文 / WAV 封装');
   ok(asrHealthUrl('http://127.0.0.1:8099/v1/audio/transcriptions') === 'http://127.0.0.1:8099/health', 'health 由 origin 推出');
 }
 
+console.log('## 6.6 OSC chatbox 编码');
+{
+  const clipped = clampChatboxText('a'.repeat(200));
+  ok(clipped.truncated === true && Array.from(clipped.text).length === 144 && clipped.text.endsWith('…'), 'chatbox 按 Unicode 码点截到 144 字');
+  const message = buildChatboxMessage('你好，VRChat', { notificationSound: true });
+  const decoded = decodeOscMessage(encodeOscMessage(message.address, message.args));
+  ok(decoded.address === '/chatbox/input' && decoded.tags === 'sii', 'OSC /chatbox/input 地址与类型标签正确');
+  ok(decoded.args[0] === '你好，VRChat' && decoded.args[1] === 1 && decoded.args[2] === 1, 'OSC chatbox 文本/立即发送/提示音参数正确');
+  const typing = decodeOscMessage(encodeOscMessage('/chatbox/typing', [1]));
+  ok(typing.address === '/chatbox/typing' && typing.args[0] === 1, 'OSC /chatbox/typing 编码正确');
+  ok(clampChatboxText('a\r\nb').text === 'a\nb', '保留换行、去掉 CR');
+}
+
 console.log('## 7. 状态摘要');
 {
   const status = summarizeVrchatStatus({
@@ -244,7 +260,7 @@ console.log('## 8.5 设置页 VRChat 标签');
   ok(client.includes('function VrchatTab'), '设置页有独立的 VrchatTab');
   ok(client.includes('["vrchat", "VRChat"]'), '标签栏注册了 VRChat');
   ok(client.includes('h(VrchatTab, { toast: notify'), '主组件渲染 VrchatTab，并传 notify 函数（不是字符串）');
-  for (const route of ['/vrchat/status', '/vrchat/observe', '/vrchat/attach', '/vrchat/restart-watcher', '/vrchat/open-shots', '/vrchat/asr-test', '/vrchat/ear-devices', '/vrchat/ear-install', '/vrchat/ear-restart']) {
+  for (const route of ['/vrchat/status', '/vrchat/observe', '/vrchat/attach', '/vrchat/restart-watcher', '/vrchat/open-shots', '/vrchat/asr-test', '/vrchat/ear-devices', '/vrchat/ear-install', '/vrchat/ear-restart', '/vrchat/voice-devices', '/vrchat/chatbox-test', '/vrchat/voice-test']) {
     ok(client.includes(route), `前端调用 ${route}`);
   }
   const index = fs.readFileSync(path.join(ROOT, 'plugins', 'surfcore', 'lib', 'index.js'), 'utf8');
@@ -253,7 +269,13 @@ console.log('## 8.5 设置页 VRChat 标签');
   ok(index.includes("suffix === '/observe'") && index.includes("suffix === '/restart-watcher'") && index.includes("suffix === '/open-shots'"), '截图/重启监视器/打开截图目录接口存在');
   ok(index.includes("suffix === '/asr-test'"), '设置页有 ASR 连接测试接口（只读 /health）');
   ok(index.includes("suffix === '/ear-devices'") && index.includes("suffix === '/ear-install'") && index.includes("suffix === '/ear-restart'"), '耳朵设备/安装/重启接口存在');
+  ok(index.includes("suffix === '/voice-devices'") && index.includes("suffix === '/chatbox-test'") && index.includes("suffix === '/voice-test'"), 'OSC/语音测试接口存在');
   ok(fs.existsSync(path.join(ROOT, 'plugins', 'surfcore', 'runtime', 'vrchat-ear.py')), '耳朵 Python 采集脚本存在');
+  ok(fs.existsSync(path.join(ROOT, 'plugins', 'surfcore', 'runtime', 'vrchat-voice.py')), '虚拟麦克风 Python 播放脚本存在');
+  const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-vrchat.js'), 'utf8');
+  ok(mcp.includes("'vrchat_say'") && mcp.includes("'/speak'"), 'MCP 有 vrchat_say → /speak');
+  const preset = fs.readFileSync(path.join(ROOT, 'dsh', 'agent-presets', 'vrchat', 'agent.cordis.yml'), 'utf8');
+  ok(preset.includes('mcp__vrchat__vrchat_say'), 'VRChat prompt 要求用 vrchat_say 说话');
   const external = fs.readFileSync(path.join(ROOT, 'plugins', 'surfcore', 'lib', 'vrchat-api.js'), 'utf8');
   ok(external.includes("suffix === '/asr'") && external.includes('readBinaryBody'), '外部令牌口有 /asr 二进制音频接收');
   ok(external.includes('handleAudio'), '外部 /asr 调用服务的 handleAudio');

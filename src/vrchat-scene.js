@@ -60,6 +60,20 @@ export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
     maxSegmentMs: 15000,
     python: '',
   }),
+  // 说话：OSC chatbox + TTS 到虚拟麦克风（VB-Cable 的 CABLE Input）。
+  osc: Object.freeze({
+    enabled: true,
+    host: '127.0.0.1',
+    port: 9000,
+    maxChars: 144,
+    notificationSound: true,
+  }),
+  voiceOut: Object.freeze({
+    enabled: true,
+    device: 'CABLE Input',
+    volume: 1,
+    maxChars: 120,
+  }),
 });
 
 function isPlainObject(value) {
@@ -117,6 +131,8 @@ export function normalizeVrchatConfig(raw = {}) {
   const hotkey = isPlainObject(source.hotkey) ? source.hotkey : {};
   const asr = isPlainObject(source.asr) ? source.asr : {};
   const ear = isPlainObject(source.ear) ? source.ear : {};
+  const osc = isPlainObject(source.osc) ? source.osc : {};
+  const voiceOut = isPlainObject(source.voiceOut) ? source.voiceOut : {};
   const key = String(hotkey.key ?? DEFAULT_VRCHAT_CONFIG.hotkey.key).trim().toUpperCase();
   return {
     enabled: boolOr(source.enabled, DEFAULT_VRCHAT_CONFIG.enabled),
@@ -154,6 +170,19 @@ export function normalizeVrchatConfig(raw = {}) {
       minSpeechMs: intIn(ear.minSpeechMs, DEFAULT_VRCHAT_CONFIG.ear.minSpeechMs, 100, 3000),
       maxSegmentMs: intIn(ear.maxSegmentMs, DEFAULT_VRCHAT_CONFIG.ear.maxSegmentMs, 1000, 60000),
       python: String(ear.python ?? '').trim().slice(0, 260),
+    },
+    osc: {
+      enabled: boolOr(osc.enabled, DEFAULT_VRCHAT_CONFIG.osc.enabled),
+      host: String(osc.host ?? DEFAULT_VRCHAT_CONFIG.osc.host).trim().slice(0, 120) || DEFAULT_VRCHAT_CONFIG.osc.host,
+      port: intIn(osc.port, DEFAULT_VRCHAT_CONFIG.osc.port, 1, 65535),
+      maxChars: intIn(osc.maxChars, DEFAULT_VRCHAT_CONFIG.osc.maxChars, 20, 144),
+      notificationSound: boolOr(osc.notificationSound, DEFAULT_VRCHAT_CONFIG.osc.notificationSound),
+    },
+    voiceOut: {
+      enabled: boolOr(voiceOut.enabled, DEFAULT_VRCHAT_CONFIG.voiceOut.enabled),
+      device: String(voiceOut.device ?? DEFAULT_VRCHAT_CONFIG.voiceOut.device).trim().slice(0, 120) || DEFAULT_VRCHAT_CONFIG.voiceOut.device,
+      volume: Number.isFinite(Number(voiceOut.volume)) ? Math.min(2, Math.max(0.1, Number(voiceOut.volume))) : DEFAULT_VRCHAT_CONFIG.voiceOut.volume,
+      maxChars: intIn(voiceOut.maxChars, DEFAULT_VRCHAT_CONFIG.voiceOut.maxChars, 20, 300),
     },
   };
 }
@@ -422,7 +451,7 @@ export function shouldAcceptHotkey(lastAt, now, minGapMs = DEFAULT_VRCHAT_CONFIG
 }
 
 /** 给 /status 用的稳定摘要（不暴露脚本内部细节，但失败能看见）。 */
-export function summarizeVrchatStatus({ config, state, watcher, ear, sessionId, lastError, outbox }) {
+export function summarizeVrchatStatus({ config, state, watcher, ear, voice, sessionId, lastError, outbox }) {
   const cfg = normalizeVrchatConfig(config);
   return {
     ok: true,
@@ -450,6 +479,15 @@ export function summarizeVrchatStatus({ config, state, watcher, ear, sessionId, 
       startedAt: ear?.startedAt || '',
     },
     asr: { enabled: cfg.asr.enabled, url: cfg.asr.url },
+    osc: { enabled: cfg.osc.enabled, host: cfg.osc.host, port: cfg.osc.port },
+    voiceOut: {
+      enabled: cfg.voiceOut.enabled,
+      device: cfg.voiceOut.device,
+      lastError: String(voice?.lastError || ''),
+      lastAt: voice?.lastAt || '',
+      lastDevice: String(voice?.lastDevice || ''),
+      lastMs: Number(voice?.lastMs) || 0,
+    },
     hotkey: { enabled: cfg.hotkey.enabled, key: cfg.hotkey.key },
     capture: { ...cfg.capture },
     lastError: String(lastError || ''),

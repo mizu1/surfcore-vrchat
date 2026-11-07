@@ -3,6 +3,7 @@
 // 工具：
 //   vrchat_observe —— 截一张 VRChat 画面，直接以图像内容返回给多模态模型
 //   vrchat_status  —— 只读：VRChat 是否在运行、当前会话、最近错误
+//   vrchat_say     —— 在 VRChat 里说话：OSC chatbox + TTS 到虚拟麦克风（语音失败忽略）
 //
 // 为什么工具进程不自己截图：
 //   截图需要知道“哪条 DSH 会话属于 VRChat / 当前进程 / 是否前台”，这些状态在插件进程里；
@@ -71,7 +72,8 @@ const server = new McpServer({
   version: '0.1.0',
   instructions:
     '你在 VRChat 里通过眼睛看世界。想看清眼前就调用 vrchat_observe；它只截 VRChat 游戏窗口，'
-    + '不能截桌面/其它程序。默认要求游戏在前台；不在前台时会返回可操作的错误。先看再描述，不要编造画面。',
+    + '不能截桌面/其它程序。默认要求游戏在前台；不在前台时会返回可操作的错误。先看再描述，不要编造画面。'
+    + '要说话就用 vrchat_say：它会把 text 打印到 chatbox，并尝试用 TTS 从虚拟麦克风播放；语音失败自动忽略。',
 });
 
 server.tool(
@@ -141,6 +143,47 @@ server.tool(
       const code = String(error?.code || 'vrchat.status-failed');
       if (code === 'vrchat.host-missing') return hostError();
       return { content: [{ type: 'text', text: `读不到 VRChat 状态：${String(error?.message ?? error).slice(0, 300)}` }], isError: true };
+    }
+  },
+);
+
+server.tool(
+  'vrchat_say',
+  '在 VRChat 里说话：把 text 打印到 chatbox，并同时调用 SurfCore 的语音模型通过虚拟麦克风播放。'
+    + '语音失败会自动忽略，chatbox 仍然会发出去。要在游戏里回应别人时调用它；不要只在最后输出文字。'
+    + '文本会按 VRChat chatbox 的 144 字符上限截断（带省略号）。',
+  {
+    text: z.string().min(1).max(500).describe('要对 VRChat 里说的话，口语、简短；不要 Markdown'),
+  },
+  async ({ text }) => {
+    try {
+      const data = await callVrchat('/speak', {
+        method: 'POST',
+        body: { text: String(text) },
+        timeoutMs: 120000,
+      });
+      if (!data || data.ok !== true) {
+        const code = String(data?.code || 'vrchat.speak-failed');
+        const message = String(data?.error || '没有发出去');
+        const hint = String(data?.hint || '确认 VRChat 里 OSC 已开启（默认 9000），再看 plugin.log');
+        return { content: [{ type: 'text', text: `这次没说出去：${message}（${code}）\n下一步：${hint}` }], isError: true };
+      }
+      const chatbox = data.chatbox || {};
+      const voice = data.voice || {};
+      const clipped = chatbox.truncated ? '（超过 144 字，已截断）' : '';
+      const voiceNote = voice.ok === true
+        ? `语音已播放到 ${voice.device || '虚拟麦克风'}`
+        : `语音没播：${voice.error || voice.code || '未知原因'}（已忽略，不影响 chatbox）`;
+      return {
+        content: [{
+          type: 'text',
+          text: `已发到 VRChat chatbox${clipped}：${chatbox.text || text}\n${voiceNote}`,
+        }],
+      };
+    } catch (error) {
+      const code = String(error?.code || 'vrchat.speak-failed');
+      if (code === 'vrchat.host-missing') return hostError();
+      return { content: [{ type: 'text', text: `说不了 VRChat：${String(error?.message ?? error).slice(0, 300)}（${code}）\n下一步：确认插件已加载、OSC 端口 9000 已开，再试一次。` }], isError: true };
     }
   },
 );

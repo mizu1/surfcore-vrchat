@@ -172,6 +172,17 @@ export function createVrchatApiService({ vrchat, stateDir, pluginLog = () => {} 
       return;
     }
 
+    // 在 VRChat 里“说话”：chatbox + TTS 到虚拟麦克风；语音失败只忽略，不拖垮 chatbox。
+    if (req.method === 'POST' && suffix === '/speak') {
+      try {
+        const result = await vrchat.speak({ text: body.text });
+        json(res, 200, result);
+      } catch (error) {
+        fail(res, 500, String(error?.code || 'vrchat.speak-failed'), String(error?.message ?? error).slice(0, 300), String(error?.hint || '看 plugin.log 的 [vrchat] 日志'));
+      }
+      return;
+    }
+
     if (req.method === 'POST' && suffix === '/hotkey') {
       try {
         const result = await vrchat.hotkey(String(body.key || '').trim() || undefined);

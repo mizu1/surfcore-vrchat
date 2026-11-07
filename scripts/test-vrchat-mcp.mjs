@@ -32,6 +32,19 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify({ ok: false, code: 'vrchat.not-foreground', error: 'VRChat 不在前台', hint: '先切回游戏窗口' }));
       return;
     }
+    if (req.url.endsWith('/speak') && mode === 'ok') {
+      res.end(JSON.stringify({
+        ok: true,
+        text: '你好',
+        chatbox: { ok: true, text: '你好', truncated: false, chars: 2 },
+        voice: { ok: false, ignored: true, code: 'vrchat.voice-tts-disabled', error: '语音合成未开启' },
+      }));
+      return;
+    }
+    if (req.url.endsWith('/speak')) {
+      res.end(JSON.stringify({ ok: false, code: 'vrchat.osc-disabled', error: 'OSC 已关闭', hint: '设置页打开 OSC' }));
+      return;
+    }
     if (req.url.endsWith('/status')) {
       res.end(JSON.stringify({ ok: true, active: true, pid: 42, foreground: true, sessionId: 's1', preset: 'vrchat', hotkey: { enabled: true, key: 'P' }, watcher: { running: true }, lastError: '' }));
       return;
@@ -69,7 +82,7 @@ try {
   await client.connect(transport);
   const { tools } = await client.listTools();
   const names = tools.map((tool) => tool.name).sort();
-  ok(names.join(',') === 'vrchat_observe,vrchat_status', `工具面只有两个：${names.join(', ')}`);
+  ok(names.join(',') === 'vrchat_observe,vrchat_say,vrchat_status', `工具面只有三个：${names.join(', ')}`);
 
   const observed = await client.callTool({ name: 'vrchat_observe', arguments: { target: 'vrchat' } });
   ok(observed.isError !== true, 'observe 成功不是错误');
@@ -80,11 +93,22 @@ try {
   ok(requests[0]?.method === 'POST' && requests[0]?.token === TOKEN, '调用带 POST 与 x-vrchat-token');
   ok(String(requests[0]?.body || '').includes('"target":"vrchat"'), '参数透传到插件接口');
 
+  const said = await client.callTool({ name: 'vrchat_say', arguments: { text: '你好' } });
+  const saidText = said.content?.find((block) => block.type === 'text')?.text || '';
+  ok(said.isError !== true && saidText.includes('已发到 VRChat chatbox'), 'say 成功返回 chatbox 结果');
+  ok(saidText.includes('语音没播') && saidText.includes('已忽略'), '语音失败被忽略，不拖垮 chatbox');
+  const sayRequest = requests.find((item) => item.url.endsWith('/speak'));
+  ok(sayRequest?.method === 'POST' && JSON.parse(sayRequest.body || '{}').text === '你好', 'say 把 text 透传到 /speak');
+
   mode = 'fail';
   const failed = await client.callTool({ name: 'vrchat_observe', arguments: {} });
   const failText = failed.content?.find((block) => block.type === 'text')?.text || '';
   ok(failed.isError === true, 'observe 失败标记 isError');
   ok(failText.includes('vrchat.not-foreground') && failText.includes('先切回游戏窗口'), '失败把 code/hint 交给模型（可行动）');
+
+  const sayFailed = await client.callTool({ name: 'vrchat_say', arguments: { text: '你好' } });
+  const sayFailText = sayFailed.content?.find((block) => block.type === 'text')?.text || '';
+  ok(sayFailed.isError === true && sayFailText.includes('vrchat.osc-disabled') && sayFailText.includes('设置页打开 OSC'), 'say 失败把 code/hint 交给模型');
 
   const status = await client.callTool({ name: 'vrchat_status', arguments: {} });
   const statusText = status.content?.find((block) => block.type === 'text')?.text || '';

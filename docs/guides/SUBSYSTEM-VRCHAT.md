@@ -13,6 +13,7 @@
 | **用户按 P 给 AI 看** | VRChat 在前台时按 `P` | 截图 + “主人按了 P”提示 → 送进当前 VRChat 会话（图文一轮）；P 被系统热键截获，不会同时触发 VRChat 自己的按键 |
 | **听到语音** | VRChat 侧一句话结束，POST `/vrchat-api/asr` | 调 MOSS 得到“谁、什么时间、说了什么”→ 作为上下文 + 同时截一张游戏画面 → 送进会话 |
 | **听游戏里的人说话** | VRChat 进程存在时自动启动「耳朵」 | WASAPI Loopback 录扬声器输出 → VAD 切句 → 自动 POST `/asr`；不需要麦克风 |
+| **在游戏里说话** | 模型调用 `mcp__vrchat__vrchat_say` | OSC `/chatbox/input` 打印到聊天框 + TTS 播放到 CABLE Input（虚拟麦克风）；语音失败忽略 |
 | **每轮知道自己在 VRChat** | 每一轮提示词 | 注入【VRChat 现场】：PID/窗口/前台、能看什么、看不到什么、这一轮为什么被叫醒 |
 | **外部注入器** | 本地令牌接口 | `/attach` `/say` `/asr` `/observe` `/hotkey` `/events` `/status` |
 
@@ -79,6 +80,19 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
       "minSpeechMs": 400,
       "maxSegmentMs": 15000,
       "python": ""
+    },
+    "osc": {
+      "enabled": true,
+      "host": "127.0.0.1",
+      "port": 9000,
+      "maxChars": 144,
+      "notificationSound": true
+    },
+    "voiceOut": {
+      "enabled": true,
+      "device": "CABLE Input",
+      "volume": 1,
+      "maxChars": 120
     }
   }
 }
@@ -102,6 +116,10 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | `ear.silenceMs` | 句尾静音多久算一句结束，默认 700 |
 | `ear.maxSegmentMs` | 单段最长，默认 15000，超过强制切段送 ASR |
 | `ear.python` | 自定义 python.exe 路径；空 = 自动找 PATH 里的 python |
+| `osc.port` | VRChat OSC 端口，默认 9000 |
+| `osc.maxChars` | chatbox 单条上限，默认/最大 144（按 Unicode 码点截断） |
+| `voiceOut.device` | 播放 TTS 的输出设备；默认 `CABLE Input`（VB-Cable 播放端），也可填设备 index |
+| `voiceOut.volume` | 播放音量 0.1~2；默认 1 |
 
 > ⚠️ **P 是“截获”而不是“旁听”**：监视器只在 VRChat 位于前台时用 Windows `RegisterHotKey` 注册 P，
 > 所以按 P 不会同时打开 VRChat 的表情菜单/其它 P 键功能；离开游戏立刻注销，其它程序里打 P 正常。
@@ -200,6 +218,30 @@ with urllib.request.urlopen(req, timeout=180) as response:
 - 背景音乐/游戏音效可能被 VAD 当成语音；用 `thresholdDb` 调高（如 -30）过滤弱声，`silenceMs` 调大减少切碎。
 - 当前是**能量 VAD**（不区分人声/音乐）；MOSS 仍会转写音乐/音效，必要时在提示词层忽略明显不是对话的内容。
 
+### 4.3 说话：OSC chatbox + TTS 到虚拟麦克风
+
+模型通过 MCP 工具 `mcp__vrchat__vrchat_say` 说话：
+
+```text
+vrchat_say({ text: "要说的话" })
+  ├─ OSC /chatbox/typing 1
+  ├─ OSC /chatbox/input [text, 1, 1]  → VRChat 聊天框（最多 144 字，超出截断）
+  └─ 同步（并行）调 SurfCore 的 TTS：
+       socialV2.voice.tts（voxd 8765 / 云端 8767）→ WAV
+       → runtime/vrchat-voice.py → pyaudiowpatch 播放到 CABLE Input
+       → VRChat 麦克风选 CABLE Output 就能“听到”
+```
+
+- **语音失败只忽略**：TTS 未开启、voxd 没起、设备找不到、播放报错，都只记 `status.voiceOut.lastError` 和日志；
+  chatbox 仍然发出去，MCP 返回里会写“语音没播（已忽略）”。
+- VRChat 侧设置：
+  1. 打开 **OSC**（默认端口 9000）；
+  2. 麦克风选 **CABLE Output**（VB-Audio Virtual Cable）；
+  3. 不需要把系统默认播放改成 CABLE；TTS 直接写到 CABLE Input，正常耳机/扬声器仍走原设备。
+- 设置页 **OSC / 聊天框与语音** 可以改 OSC 地址/端口、测试聊天框、选播放设备、测试语音。
+- `chatbox/input` 是 UDP，没有回执；“测试聊天框”显示“已发送”只代表包发出去了，是否显示取决于 VRChat 是否开了 OSC。
+- 要真的出声，先到 **设置 → 语音** 开 TTS 并启动对应服务（voxd/GPT-SoVITS 或云端语音包）；没配就只发 chatbox。
+
 ## 5. 本地接口（给仓库外的 VRChat 注入器）
 
 发现文件：`~/.dsh/surfcore/vrchat/host.json`
@@ -226,6 +268,7 @@ with urllib.request.urlopen(req, timeout=180) as response:
 | GET | `/events?since=N&wait=ms` | 增量取 AI 回复（默认立即返回；`wait` 最长 30s 长轮询） |
 | POST | `/attach` | `{pid, force?}`：附着进程（不同 PID = 开新对话；`force` = 同 PID 也重开） |
 | POST | `/say` | `{text}`：把一段话送进 VRChat 会话（接 ASR 时用） |
+| POST | `/speak` | `{text}`：发 chatbox + 尝试 TTS 到虚拟麦克风；语音失败 `voice.ok:false, ignored:true` |
 | POST | `/asr` | 原始音频字节（`audio/wav` / PCM）；`?sampleRate=&channels=&speaker=&isTarget=&confidence=`：转写 + 截图 + 送进会话 |
 | POST | `/observe` | `{target?, requireForeground?}`：截图 base64（MCP 也用这条） |
 | POST | `/hotkey` | `{key?}`：等价于用户按 P |
