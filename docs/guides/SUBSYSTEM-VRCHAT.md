@@ -79,8 +79,6 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
       "silenceMs": 700,
       "minSpeechMs": 400,
       "maxSegmentMs": 15000,
-      "vadLevel": 2,
-      "minVoiceRatio": 0.3,
       "python": ""
     },
     "osc": {
@@ -117,8 +115,6 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | `ear.silenceMs` | 句尾静音多久算一句结束，默认 700 |
 | `ear.maxSegmentMs` | 单段最长，默认 15000，超过强制切段送 ASR |
 | `ear.python` | 自定义 python.exe 路径；空 = 自动找 PATH 里的 python |
-| `ear.vadLevel` | WebRTC VAD 级别 0~3（Silero 不可用时的兜底），默认 2 |
-| `ear.minVoiceRatio` | Silero 人声帧占比阈值，默认 0.3；低于它直接丢弃，不送 MOSS |
 | `osc.port` | VRChat OSC 端口，默认 9000 |
 | `osc.maxChars` | chatbox 单条上限，默认/最大 144（按 Unicode 码点截断） |
 | `voiceOut.device` | 播放 TTS 的输出设备；默认 `CABLE Input`（VB-Cable 播放端），也可填设备 index |
@@ -208,22 +204,20 @@ with urllib.request.urlopen(req, timeout=180) as response:
 ```
 扬声器输出（VRChat 人声 + 系统其它声音）
   → runtime/vrchat-ear.py（pyaudiowpatch WASAPI Loopback，48k/2ch）
-  → 30ms 帧 → 能量 VAD 切句（自适应噪声底 + 700ms 静音收尾）
-  → 人声过滤：Silero VAD 帧占比 + 300–3400Hz 能量占比（+ 兜底 WebRTC VAD/频谱平坦度）
-  → 通过才 16k 单声道 PCM16 → POST /dsh-surfcore/vrchat-api/asr
+  → 30ms 帧 → 能量 VAD（自适应噪声底 + 700ms 静音收尾）
+  → 16k 单声道 PCM16 → POST /dsh-surfcore/vrchat-api/asr
   → MOSS 返回 S01/S02 + 文本 → 上下文 + 截图 → 送进 VRChat 会话
 ```
 
 - 只在 **VRChat 进程存在**时启动；游戏退出即停，避免把浏览器/音乐当对话。
-- 设置页可以选设备、调阈值/静音/最长段/人声阈值、刷新设备、重装依赖、重启耳朵。
-- 依赖 `pyaudiowpatch`、`webrtcvad-wheels`、`onnxruntime` 装在 `~/.dsh/surfcore/vrchat/ear-vendor`；
-  Silero 模型在 `~/.dsh/surfcore/vrchat/models/silero_vad.onnx`（设置页「安装耳朵依赖」会一起装/下载，约 20MB）。
-- **人声过滤**：Silero 判定人声的帧占比低于 `minVoiceRatio`（默认 0.3）就丢弃，不送 MOSS；
-  另加 300–3400Hz 占比 <0.25 的硬底线。真机测试：人声 ~0.72、警报 ~0.21、chimes/噪声 ~0。
-  Silero 不可用时退回 WebRTC VAD + 频谱特征。
+- 设置页可以选设备、调阈值/静音/最长段、刷新设备、重装依赖、重启耳朵。
+- 依赖 `pyaudiowpatch` 装在 `~/.dsh/surfcore/vrchat/ear-vendor`（设置页「安装耳朵依赖」按钮，
+  或 `python -m pip install --target ... pyaudiowpatch`）；`numpy` 用系统 Python 的。
 - **系统 Loopback 会听到所有应用**：玩 VRChat 时把音乐/浏览器静音，或把 VRChat 音频单独送到一个设备再选它。
-- 背景音乐/游戏音效仍可能偶尔通过；调高 `thresholdDb`/`minVoiceRatio`，或把音乐静音，是最稳的。
-- 过滤丢弃的段会写 `[vrchat] 丢弃非人声 ...` 日志，设置页状态显示“丢弃 N 段”。
+- 当前采集端只做**能量 VAD 切句**（不区分人声/音乐）；**人声/非人声过滤在推理端做**，
+  这里不再内置 Silero/频谱过滤（2026-11-08 用户决定，避免重复维护和 20MB 依赖）。
+- 背景音乐/游戏音效可能被能量 VAD 当成语音；用 `thresholdDb` 调高（如 -30）、`silenceMs` 调大减少切碎，
+  或把音乐/浏览器静音。
 
 ### 4.3 说话：OSC chatbox + TTS 到虚拟麦克风
 

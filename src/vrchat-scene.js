@@ -58,9 +58,6 @@ export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
     silenceMs: 700,
     minSpeechMs: 400,
     maxSegmentMs: 15000,
-    // 人声过滤：Silero VAD 概率 >0.5 的帧占比低于该值就丢弃（不是人声，不送 MOSS）。
-    vadLevel: 2,
-    minVoiceRatio: 0.3,
     python: '',
   }),
   // 说话：OSC chatbox + TTS 到虚拟麦克风（VB-Cable 的 CABLE Input）。
@@ -171,10 +168,6 @@ export function normalizeVrchatConfig(raw = {}) {
       silenceMs: intIn(ear.silenceMs, DEFAULT_VRCHAT_CONFIG.ear.silenceMs, 200, 5000),
       minSpeechMs: intIn(ear.minSpeechMs, DEFAULT_VRCHAT_CONFIG.ear.minSpeechMs, 100, 3000),
       maxSegmentMs: intIn(ear.maxSegmentMs, DEFAULT_VRCHAT_CONFIG.ear.maxSegmentMs, 1000, 60000),
-      vadLevel: intIn(ear.vadLevel, DEFAULT_VRCHAT_CONFIG.ear.vadLevel, 0, 3),
-      minVoiceRatio: Number.isFinite(Number(ear.minVoiceRatio))
-        ? Math.min(0.95, Math.max(0.05, Number(ear.minVoiceRatio)))
-        : DEFAULT_VRCHAT_CONFIG.ear.minVoiceRatio,
       python: String(ear.python ?? '').trim().slice(0, 260),
     },
     osc: {
@@ -479,8 +472,6 @@ export function summarizeVrchatStatus({ config, state, watcher, ear, voice, sess
       device: String(ear?.device || ''),
       index: Number(ear?.index) || 0,
       segments: Number(ear?.segments) || 0,
-      dropped: Number(ear?.dropped) || 0,
-      filter: String(ear?.filter || ''),
       restarts: Number(ear?.restarts) || 0,
       lastError: String(ear?.lastError || ''),
       startedAt: ear?.startedAt || '',

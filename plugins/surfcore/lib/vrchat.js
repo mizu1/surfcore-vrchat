@@ -148,7 +148,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   let restartDelay = ONE_SECOND;
   // “耳朵”：Python pyaudiowpatch 子进程（WASAPI loopback + VAD）。
   const earVendor = path.join(root, 'ear-vendor');
-  let ear = { running: false, device: '', index: 0, segments: 0, dropped: 0, filter: '', lastError: '', startedAt: '', restarts: 0 };
+  let ear = { running: false, device: '', index: 0, segments: 0, lastError: '', startedAt: '', restarts: 0 };
   let earChild = null;
   let earRestartTimer = null;
   let earRestartDelay = ONE_SECOND;
@@ -857,10 +857,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   function earDepsReady() {
-    try {
-      return fs.existsSync(path.join(earVendor, 'pyaudiowpatch'))
-        && (fs.existsSync(path.join(earVendor, 'webrtcvad.py')) || fs.existsSync(path.join(earVendor, 'webrtcvad')));
-    } catch { return false; }
+    try { return fs.existsSync(path.join(earVendor, 'pyaudiowpatch')); } catch { return false; }
   }
 
   function handleEarLine(line) {
@@ -876,20 +873,6 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     }
     if (event.type === 'speech') {
       pluginLog(`[vrchat] 听到一句 ${Math.round(Number(event.ms) || 0)}ms，正在识别…`);
-      return;
-    }
-    if (event.type === 'filter') {
-      ear = { ...ear, filter: String(event.filter || '').slice(0, 40) };
-      pluginLog(`[vrchat] 人声过滤：${ear.filter || '未知'}`);
-      return;
-    }
-    if (event.type === 'drop') {
-      ear = { ...ear, dropped: ear.dropped + 1 };
-      pluginLog(`[vrchat] 丢弃非人声 ${Math.round(Number(event.ms) || 0)}ms（${event.reason || 'unknown'}，silero=${event.sileroRatio}，band=${event.voiceBand}，flat=${event.flatness}）`);
-      return;
-    }
-    if (event.type === 'warning') {
-      pluginLog('[vrchat] 耳朵警告：', String(event.error || event.code || '未知').slice(0, 240), event.hint ? `｜${event.hint}` : '');
       return;
     }
     if (event.type === 'segment') {
@@ -947,9 +930,6 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
         '--min-ms', String(config.ear.minSpeechMs),
         '--max-ms', String(config.ear.maxSegmentMs),
         '--asr-timeout', String(config.asr.timeoutMs),
-        '--vad-level', String(config.ear.vadLevel),
-        '--min-voice-ratio', String(config.ear.minVoiceRatio),
-        '--silero-model', path.join(root, 'models', 'silero_vad.onnx'),
       ];
       if (config.ear.device) args.push('--device', String(config.ear.device));
       const child = spawn(pythonExe(), args, {
@@ -982,7 +962,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       });
       const stabilize = setTimeout(() => { earRestartDelay = ONE_SECOND; }, 30000);
       stabilize.unref?.();
-      pluginLog(`[vrchat] 耳朵已启动（设备 ${config.ear.device || '默认扬声器'}，阈值 ${config.ear.thresholdDb}dB，静音 ${config.ear.silenceMs}ms，人声阈值 ${config.ear.minVoiceRatio}）`);
+      pluginLog(`[vrchat] 耳朵已启动（设备 ${config.ear.device || '默认扬声器'}，阈值 ${config.ear.thresholdDb}dB，静音 ${config.ear.silenceMs}ms）`);
     } catch (error) {
       ear = { ...ear, running: false, lastError: String(error?.message ?? error) };
       pluginLog('[vrchat] 启动耳朵失败：', ear.lastError);
@@ -1029,65 +1009,21 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     });
   }
 
-  async function ensureSileroModel() {
-    const dir = path.join(root, 'models');
-    const file = path.join(dir, 'silero_vad.onnx');
-    fs.mkdirSync(dir, { recursive: true });
-    try {
-      const st = fs.statSync(file);
-      if (st.size > 1024 * 1024) return { path: file, bytes: st.size, cached: true };
-    } catch {}
-    const urls = [
-      'https://ghproxy.net/https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx',
-      'https://mirror.ghproxy.com/https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx',
-      'https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx',
-    ];
-    let lastError = '';
-    for (const url of urls) {
-      try {
-        pluginLog(`[vrchat] 下载 Silero VAD 模型：${url}`);
-        const response = await fetch(url, { signal: AbortSignal.timeout(90000), redirect: 'follow' });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const buffer = Buffer.from(await response.arrayBuffer());
-        if (buffer.length < 1024 * 1024) throw new Error(`模型太小（${buffer.length} bytes）`);
-        const tmp = `${file}.${process.pid}.tmp`;
-        fs.writeFileSync(tmp, buffer);
-        fs.renameSync(tmp, file);
-        pluginLog(`[vrchat] Silero VAD 模型已保存：${file}（${buffer.length} bytes）`);
-        return { path: file, bytes: buffer.length, cached: false };
-      } catch (error) {
-        lastError = String(error?.message ?? error).slice(0, 200);
-      }
-    }
-    throw codedError('vrchat.silero-download', `Silero 模型下载失败：${lastError}`, '确认网络；也可手动把 silero_vad.onnx 放到 ~/.dsh/surfcore/vrchat/models/');
-  }
-
   function installEarDeps() {
     return new Promise((resolve) => {
       fs.mkdirSync(earVendor, { recursive: true });
-      pluginLog('[vrchat] 开始安装耳朵依赖：pyaudiowpatch / webrtcvad-wheels / onnxruntime…');
+      pluginLog('[vrchat] 开始安装耳朵依赖 pyaudiowpatch…');
       execFile(pythonExe(), [
         '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--no-deps',
         '--target', earVendor,
         '-i', 'https://pypi.tuna.tsinghua.edu.cn/simple',
-        'pyaudiowpatch', 'webrtcvad-wheels', 'onnxruntime',
-      ], { windowsHide: true, timeout: 300000, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' }, (error, stdout, stderr) => {
+        'pyaudiowpatch',
+      ], { windowsHide: true, timeout: 180000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' }, (error, stdout, stderr) => {
         if (error) {
-          resolve({ ok: false, code: 'vrchat.ear-install-failed', error: String(stderr || stdout || error.message).slice(-400), hint: '确认网络/Python；也可手动 pip install --target ... pyaudiowpatch webrtcvad-wheels onnxruntime' });
+          resolve({ ok: false, code: 'vrchat.ear-install-failed', error: String(stderr || stdout || error.message).slice(-400), hint: '确认网络/Python；也可手动 pip install --target ... pyaudiowpatch' });
           return;
         }
-        void (async () => {
-          let model = null;
-          let modelError = '';
-          try { model = await ensureSileroModel(); } catch (err) { modelError = String(err?.message ?? err).slice(0, 300); pluginLog('[vrchat] Silero 模型下载失败（会退回 WebRTC 过滤）：', modelError); }
-          resolve({
-            ok: true,
-            output: String(stdout || '').slice(-400),
-            path: earVendor,
-            model,
-            ...(modelError ? { modelError, hint: '依赖已装好，但 Silero 模型没下载；当前会退回 WebRTC + 频谱过滤' } : {}),
-          });
-        })();
+        resolve({ ok: true, output: String(stdout || '').slice(-400), path: earVendor });
       });
     });
   }

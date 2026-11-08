@@ -173,8 +173,6 @@ export const DEFAULT_UNIFIED = {
       silenceMs: 700,
       minSpeechMs: 400,
       maxSegmentMs: 15000,
-      vadLevel: 2,
-      minVoiceRatio: 0.3,
       python: '',
     },
     // 说话：VRChat OSC chatbox + TTS 播放到虚拟麦克风（VB-Cable CABLE Input）。

@@ -4162,45 +4162,20 @@ Get-NetUDPEndpoint -LocalPort 9000    # 应看到 VRChat PID
 - **语音是增强不是主路径**：先保证 chatbox，再把 TTS 当可忽略的旁路；否则一次 TTS 故障会让模型以为整条消息没发。
 - **虚拟麦克风是 Input/Output 两个端点**：播放端 CABLE Input、录音端 CABLE Output，文档和 UI 都要写死。
 
-## #131（2026-11-08）耳朵不能只用能量 VAD：没人声也会送 MOSS，触发模型 bug
+## #131（2026-11-08，已回退）耳朵没有内置人声过滤，过滤放在推理端
 
-**现象**
-- VRChat 里没人说话/只有音乐、警报时，MOSS 仍收到音频，出现重复/幻觉等 bug。
-- 原 `vrchat-ear.py` 只有能量 VAD：它回答“这段响不响”，不回答“是不是人声”。
+**背景**
+- 曾加过段级 Silero VAD + 300–3400Hz 频谱底线（`d859c05` / `e178114`），
+  真机能过滤警报/音乐，但增加约 20MB 依赖（onnxruntime + 模型）和维护面。
+- 用户 2026-11-08 决定**回退**：推理端已经在做过滤，采集端不再重复做。
 
-**根因**
-- 能量阈值只能切出“有声段”，音乐、警报、撞击声都能过。
-- WebRTC VAD 也会把警报/音乐误判（实测 Alarm01 的帧占比 0.865）。
-- 需要**段级人声分类**，不能只看响度。
+**当前行为**
+- `runtime/vrchat-ear.py` 只做 WASAPI Loopback + 能量 VAD 切句 + POST `/asr`；
+  不做 Silero、不做频谱人声分类。
+- `ear` 配置没有 `vadLevel` / `minVoiceRatio`；设置页没有“人声过滤阈值”。
+- `~/.dsh/surfcore/vrchat/ear-vendor` 里可能残留 webrtcvad/onnxruntime、`models/silero_vad.onnx`
+  是历史安装，不影响运行，可手动删。
 
-**修法**
-- 主过滤器：Silero VAD（ONNX，2.3MB，onnxruntime）。逐 512 样本 + 64 context 跑，
-  算“概率 >0.5 的帧占比”，低于 `ear.minVoiceRatio`（默认 0.3）直接丢弃，不送 MOSS。
-- 硬底线：300–3400Hz 能量占比 <0.25 直接丢弃（低频音乐/撞击常见 0.1~0.2）。
-- 兜底：Silero/onnxruntime/模型不可用时，退回 WebRTC VAD + 300–3400Hz + 频谱平坦度。
-- 丢弃发 `drop` 事件（reason/sileroRatio/vadRatio/voiceBand/flatness），插件日志和状态可见。
-- 依赖安装：`pyaudiowpatch` + `webrtcvad-wheels` + `onnxruntime`，模型下载到
-  `~/.dsh/surfcore/vrchat/models/silero_vad.onnx`（设置页「安装耳朵依赖」，约 20MB）。
-
-**真机数据**
-```text
-SAPI 英语人声 7.0s：ok:true，sileroRatio 0.717，voiceBand 0.945
-Windows Alarm01 5.6s：ok:false，sileroRatio 0.213，voiceBand 0.987
-Windows chimes 1.2s：ok:false，sileroRatio 0.0
-白噪声 1.0s：ok:false，sileroRatio 0.0
-
-耳朵实跑 20s：filter:silero → 连续 10 段 drop(silero-ratio)，没有送 MOSS
-```
-
-**验证**
-```text
-python .../vrchat-ear.py --selftest --vendor <ear-vendor>
-python .../vrchat-ear.py --check-wav speech.wav --vendor <ear-vendor>
-python .../vrchat-ear.py --check-wav alarm.wav --vendor <ear-vendor>
-node scripts/test-vrchat-asr.mjs
-```
-
-**残余**
-- Silero 仍可能把音乐/音效误判成人声；调高 `minVoiceRatio` 或静音音乐。
-- 没有做“目标说话人识别”，只区分“像不像人声”；陌生人说话仍会进上下文。
-- 模型/onnxruntime 约 20MB，装在用户目录，不随仓库分发。
+**不要再做**
+- 不要在这个仓库重新加 Silero/onnxruntime 过滤：过滤在推理端；
+  采集端只负责“按句切出来”，否则两边重复、阈值互相打架。

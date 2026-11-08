@@ -14,15 +14,17 @@
 
 ## 待发布
 
-### 批次 2026-11-08 08:45 · VRChat 接入：看见 + 听见 + 说话（实验）
-<!-- release-batch: start=2026-11-08T03:20+08:00 end=2026-11-08T08:45+08:00 commits=4ace8bc..4baf08e -->
+### 批次 2026-11-08 08:20 · VRChat 接入：看见 + 听见 + 说话（实验）
+<!-- release-batch: start=2026-11-08T03:20+08:00 end=2026-11-08T08:20+08:00 commits=4ace8bc..23a599e -->
 
 **覆盖提交**：`4ace8bc`（主体）、`81a2faa`（关闭态/冒烟补强）、`41f3184`（会话生命周期/隐私）、`9885bed`（陌生人场景）、
 `c49bb7a`（真机修复：prompt signal + P 热键截获）、`d4d1bb5`/`2b6d918`（设置页 VRChat 标签）、
 `f8a0ed8`（MOSS 语音识别）、`a2691f1`（耳朵 WASAPI Loopback）、`62b2917`（OSC chatbox + vrchat_say + 虚拟麦克风语音）、
-`9839924`（mcp-vrchat 工具超时 120s）、`23a599e`（OSC 真机不显示修复）、`d859c05`（Silero 人声过滤）、
-`e178114`（过滤后台化）；
+`9839924`（mcp-vrchat 工具超时 120s）、`23a599e`（OSC 真机不显示修复：T/F + 先关 typing + 2 参数）；
 分支 `feat/vrchat-vision`，基于 `main` @ `0ce8580`；未合 dev/main。
+
+> 2026-11-08 09:10：耳朵 Silero/频谱人声过滤已回退（采集端只做能量 VAD 切句），
+> 过滤由推理端处理；本批次不含后续过滤提交。
 **建议**：**0.9.0（minor，实验功能）**——新增平台与会话类型；不改现有 QQ/B站/桌宠行为。
 **改动层级**：实现层 + 新接口（新 MCP、新 preset、新 unified 配置段 `vrchat`、新本地 API）；现有接口向后兼容。
 
@@ -43,9 +45,6 @@
 - 耳朵：`runtime/vrchat-ear.py`（pyaudiowpatch WASAPI Loopback + 能量 VAD + 后台 POST 队列）；
   `vrchat.ear` 配置；VRChat 进程存在时自动启动、退出即停；设置页设备枚举/阈值/静音/最长段、
   安装依赖、重启耳朵；不需要麦克风，听的是扬声器输出。
-- 人声过滤：段级 Silero VAD（onnxruntime + 2.3MB 模型）+ 300–3400Hz 能量底线；
-  低于 `ear.minVoiceRatio` 直接丢弃，不送 MOSS；WebRTC + 频谱兜底；设置页可调阈值/VAD 级别，
-  日志/状态显示“丢弃 N 段”；依赖安装会一起装 pyaudiowpatch / webrtcvad / onnxruntime + 模型（约 20MB）。
 - 说话：`src/vrchat-osc.js`（OSC chatbox 编码/144 截断）；`vrchat.osc` + `vrchat.voiceOut` 配置；
   `/dsh-surfcore/vrchat-api/speak`；MCP `vrchat_say`；`runtime/vrchat-voice.py` 把 TTS WAV
   播放到 CABLE Input；语音失败 `ignored:true`，chatbox 不受影响；设置页测试聊天框/语音。
@@ -63,12 +62,9 @@ node scripts/test-agent-preset-patches.mjs  # 3 个 preset + 守卫裸说明符�
 node scripts/test-audit-setup.mjs      # 第 4 个 MCP 幂等/回滚，PASS
 npm run test:audit                     # 157/157 scripts passed（exit 0）
 powershell .../vrchat-capture.ps1 -Target screen  # 1920×1080 → 1280×720 ~100KB JPEG，ok:true
-python .../vrchat-ear.py --selftest    # 合成音频切句 + 白噪声 filter.ok=false
-python .../vrchat-ear.py --check-wav speech.wav  # Silero 0.717，ok:true
-python .../vrchat-ear.py --check-wav alarm.wav   # Silero 0.213，ok:false（silero-ratio）
+python .../vrchat-ear.py --selftest    # 合成音频切句，segments 非空
 python .../vrchat-voice.py --list-output / --play test.wav --device "CABLE Input"  # 播放 ok
 真机：UDP 9000 由 VRChat PID 监听；测试 chatbox 包已发出；假 voxd → WAV → CABLE Input 播放 650ms，ok
-耳朵实跑 20s：filter:silero，连续 10 段非人声全部 drop，没有送 MOSS
 ```
 注：`test-setup-dsh-idempotent.mjs` 在本机因 PATH 里没有 `dsh.cmd` 会被回滚（环境性），不在 `test:audit`。
 

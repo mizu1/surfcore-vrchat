@@ -7928,15 +7928,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
           setEarMsg(`${e.message}${e.hint ? `\n下一步：${e.hint}` : ""}`);
         } finally { setBusy(""); }
       };
-      const installEar = async () => {
-        const r = await act("ear-install", () => api("/vrchat/ear-install", { method: "POST", body: {} }), "✓ 耳朵依赖已安装");
-        if (r?.modelError) {
-          setEarMsg(`依赖已装好，但 Silero 模型下载失败：${r.modelError}\n当前会退回 WebRTC + 频谱过滤；网络恢复后再点一次。`);
-        } else if (r?.ok) {
-          setEarMsg("");
-          void loadEarDevices();
-        }
-      };
+      const installEar = () => act("ear-install", () => api("/vrchat/ear-install", { method: "POST", body: {} }), "✓ 耳朵依赖已安装");
       const restartEar = () => act("ear-restart", () => api("/vrchat/ear-restart", { method: "POST", body: {} }), "✓ 耳朵已重启");
 
       useEffect(() => { void loadEarDevices(); }, []);
@@ -7994,7 +7986,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
           kv("热键", `${hotkey.key || "P"}${hotkey.enabled === false ? "（已关）" : " · 仅在游戏前台注册/截获"}`),
           kv("截图", `${capture.maxWidth || 1280}px · ${capture.format || "jpeg"} · 质量 ${capture.quality || 82}`),
           kv("语音识别", asr.enabled === false ? "已关闭" : (asr.url ? `${asr.url}${asr.autoScreenshot === false ? " · 不自动截图" : " · 自动截图"}` : "未配置地址")),
-          kv("耳朵", ear.enabled === false ? "已关闭" : (status.ear?.running ? `听 ${status.ear.device || `设备 ${status.ear.index}`} · 人声 ${status.ear.filter || "?"} · 已识别 ${status.ear.segments} 段 · 丢弃 ${status.ear.dropped || 0} 段` : `未运行${status.ear?.lastError ? `：${status.ear.lastError}` : ""}`)),
+          kv("耳朵", ear.enabled === false ? "已关闭" : (status.ear?.running ? `听 ${status.ear.device || `设备 ${status.ear.index}`} · 已识别 ${status.ear.segments} 段` : `未运行${status.ear?.lastError ? `：${status.ear.lastError}` : ""}`)),
           kv("OSC", osc.enabled === false ? "已关闭" : `${osc.host || "127.0.0.1"}:${osc.port || 9000}`),
           kv("虚拟麦克风", voiceOut.enabled === false ? "已关闭" : `${voiceOut.device || "CABLE Input"}${status.voiceOut?.lastError ? " · 最近语音失败（已忽略）" : ""}`),
           status.lastError ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, status.lastError) : null,
@@ -8072,20 +8064,18 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
           h("div", { className: "qbw-hint", style: { marginTop: "2px" } },
             "系统 Loopback 会听到所有应用的声音；玩 VRChat 时把音乐/浏览器静音，或把 VRChat 的声音单独送到一个设备再选它。"),
           field("语音阈值（dBFS）", "默认 -38；背景音乐大就调高（如 -30），麦/游戏声音小就调低（如 -45）", ["ear", "thresholdDb"], { kind: "number", min: -80, max: -10, step: 1 }),
-          field("人声过滤阈值", "默认 0.3：Silero VAD 判定人声的帧占比低于它就丢弃，不送 MOSS。人声 ~0.7，警报/音乐通常 <0.25；误丢就调低", ["ear", "minVoiceRatio"], { kind: "number", min: 0.05, max: 0.95, step: 0.05 }),
-          field("WebRTC VAD 级别", "0~3，默认 2；只有 Silero 模型不可用时才用这个兜底", ["ear", "vadLevel"], { kind: "number", min: 0, max: 3, step: 1 }),
           field("句尾静音（毫秒）", "默认 700；游戏里停顿短可调小，噪声多可调大", ["ear", "silenceMs"], { kind: "number", min: 200, max: 5000, step: 100 }),
           field("单段最长（毫秒）", "默认 15000；超过会强制切段送 ASR", ["ear", "maxSegmentMs"], { kind: "number", min: 1000, max: 60000, step: 1000 }),
           h("div", { className: "qbw-actions" },
             h(Btn, { kind: "qbw-btn2", disabled: busy === "ear-devices", onClick: loadEarDevices }, busy === "ear-devices" ? "枚举中…" : "刷新设备"),
-            h(Btn, { kind: "qbw-btn2", disabled: busy === "ear-install", onClick: installEar }, busy === "ear-install" ? "安装中…（依赖 + Silero 模型）" : "安装耳朵依赖"),
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "ear-install", onClick: installEar }, busy === "ear-install" ? "安装中…（约 10 秒）" : "安装耳朵依赖"),
             h(Btn, { kind: "qbw-btn2", disabled: busy === "ear-restart" || !!dirty, onClick: restartEar, title: dirty ? "先点底部保存，再重启耳朵" : "改完设备/阈值后点它" }, busy === "ear-restart" ? "重启中…" : "重启耳朵")),
           earMsg ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, earMsg) : null,
           status.ear?.lastError && !earMsg ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, status.ear.lastError) : null,
           h("div", { className: "qbw-hint", style: { marginTop: "4px" } },
             status.ear?.running
               ? `运行中：${status.ear.device || `设备 ${status.ear.index}`} · 已识别 ${status.ear.segments} 段`
-              : "未运行。VRChat 启动后会自动拉起；首次使用先点「安装耳朵依赖」（pyaudiowpatch / webrtcvad / onnxruntime + Silero 模型，约 20MB）。"),
+              : "未运行。VRChat 启动后会自动拉起；首次使用先点「安装耳朵依赖」。"),
           h("div", { className: "qbw-group" }, "OSC / 聊天框与语音"),
           field("启用 OSC 聊天框", "把要说的话打印到 VRChat chatbox；VRChat 设置里要开 OSC，默认端口 9000", ["osc", "enabled"], { kind: "switch" }),
           h(Row, { label: "OSC 地址", hint: "VRChat 默认 127.0.0.1:9000；除非你改了 OSC 转发端口" },

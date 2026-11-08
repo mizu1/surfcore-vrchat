@@ -124,137 +124,6 @@ def frame_db(np, frame) -> float:
     return 20.0 * np.log10(max(rms, 1e-7))
 
 
-def load_webrtcvad(level: int):
-    """WebRTC VAD：纯特征（GMM）的人声/非人声判别，20KB 的 C 扩展。"""
-    try:
-        import webrtcvad
-        return webrtcvad.Vad(max(0, min(3, int(level))))
-    except Exception as exc:  # noqa: BLE001
-        emit({
-            "type": "warning",
-            "code": "ear.vad-missing",
-            "error": f"缺少 webrtcvad：{exc}",
-            "hint": "设置页点「安装耳朵依赖」；没有它时只按频谱特征过滤",
-        })
-        return None
-
-
-def load_silero(model_path: str, np):
-    """Silero VAD（ONNX）：比 WebRTC 更稳，音乐/警报/噪声不容易误判成人声。"""
-    try:
-        if not model_path or not os.path.isfile(model_path):
-            return None
-        import onnxruntime as ort
-        return ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
-    except Exception as exc:  # noqa: BLE001
-        emit({
-            "type": "warning",
-            "code": "ear.silero-missing",
-            "error": f"Silero VAD 不可用：{exc}",
-            "hint": "设置页点「安装耳朵依赖」；没有它时退回 WebRTC + 频谱特征",
-        })
-        return None
-
-
-def silero_ratio(session, np, pcm) -> float:
-    """逐 512 样本（+64 context）跑 Silero，返回概率 > 0.5 的帧占比。"""
-    if session is None:
-        return -1.0
-    data = pcm.astype(np.float32) / 32768.0
-    if data.size == 0:
-        return 0.0
-    state = np.zeros((2, 1, 128), dtype=np.float32)
-    context = np.zeros(64, dtype=np.float32)
-    sr = np.array(TARGET_RATE, dtype=np.int64)
-    probs = []
-    for start in range(0, max(1, data.size - 512 + 1), 512):
-        chunk = data[start:start + 512]
-        if chunk.size < 512:
-            chunk = np.pad(chunk, (0, 512 - chunk.size))
-        x = np.concatenate([context, chunk]).reshape(1, -1).astype(np.float32)
-        try:
-            output, state = session.run(None, {"input": x, "state": state, "sr": sr})
-            probs.append(float(output[0][0]))
-            context = chunk[-64:]
-        except Exception:
-            return -1.0
-    return float(np.mean(np.array(probs) > 0.5)) if probs else 0.0
-def voice_ratio(vad, pcm) -> float:
-    """WebRTC VAD 判定为人声的 30ms 帧占比；没有 VAD 返回 -1。"""
-    if vad is None:
-        return -1.0
-    usable = (pcm.size // TARGET_SAMPLES) * TARGET_SAMPLES
-    if usable <= 0:
-        return 0.0
-    frames = pcm[:usable].reshape(-1, TARGET_SAMPLES)
-    voiced = 0
-    for frame in frames:
-        try:
-            if vad.is_speech(frame.tobytes(), TARGET_RATE):
-                voiced += 1
-        except Exception:
-            pass
-    return voiced / len(frames)
-
-
-def spectral_features(np, pcm):
-    """人声的频谱特征：300–3400Hz 能量占比 + 频谱平坦度（越低越像人声/音乐）。"""
-    data = pcm.astype(np.float32) / 32768.0
-    size = 512
-    hop = 512
-    if data.size < size:
-        data = np.pad(data, (0, size - data.size))
-    window = np.hanning(size).astype(np.float32)
-    accum = np.zeros(size // 2 + 1, dtype=np.float64)
-    count = 0
-    for start in range(0, data.size - size + 1, hop):
-        accum += np.abs(np.fft.rfft(data[start:start + size] * window)) ** 2
-        count += 1
-        if count >= 200:  # 最多看 200 帧（约 6 秒），长段不拖慢
-            break
-    if count == 0:
-        return 0.0, 1.0
-    psd = accum / count + 1e-12
-    freqs = np.fft.rfftfreq(size, 1.0 / TARGET_RATE)
-    total = float(psd[(freqs >= 80) & (freqs <= 7600)].sum()) + 1e-12
-    band = float(psd[(freqs >= 300) & (freqs <= 3400)].sum())
-    voice_band = band / total
-    flat_slice = psd[(freqs >= 100) & (freqs <= 4000)]
-    flatness = float(np.exp(np.mean(np.log(flat_slice + 1e-12))) / (np.mean(flat_slice) + 1e-12))
-    return voice_band, min(1.0, max(0.0, flatness))
-
-
-def voice_verdict(np, pcm, vad, silero, args) -> dict:
-    sil = silero_ratio(silero, np, pcm)
-    ratio = voice_ratio(vad, pcm)
-    band, flatness = spectral_features(np, pcm)
-    reason = ""
-    mode = "silero" if sil >= 0 else "webrtc+spectral"
-    if sil >= 0:
-        # Silero 主导；再加一条硬性频谱底线：300–3400Hz 占比 <0.25 的几乎不可能是人声
-        # （游戏低频音乐/撞击声常见 0.1~0.2），即使 Silero 偶尔误判也丢掉。
-        if band < 0.25:
-            reason = "voice-band"
-        elif sil < float(args.min_voice_ratio):
-            reason = "silero-ratio"
-    else:
-        if ratio >= 0 and ratio < float(args.min_voice_ratio):
-            reason = "vad-ratio"
-        elif band < float(args.min_voice_band):
-            reason = "voice-band"
-        elif flatness > float(args.max_flatness):
-            reason = "spectral-flatness"
-    return {
-        "ok": reason == "",
-        "reason": reason,
-        "filter": mode,
-        "sileroRatio": round(float(sil), 3),
-        "vadRatio": round(float(ratio), 3),
-        "voiceBand": round(float(band), 3),
-        "flatness": round(float(flatness), 3),
-    }
-
-
 def read_host(host_file: str) -> dict:
     with open(host_file, "r", encoding="utf-8-sig") as fh:
         data = json.load(fh)
@@ -372,9 +241,6 @@ def run_capture(np, pyaudio, args) -> None:
     min_frames = max(1, int(round(float(args.min_ms) / FRAME_MS)))
     max_frames = max(min_frames, int(round(float(args.max_ms) / FRAME_MS)))
     pre_roll = deque(maxlen=max(1, int(round(300 / FRAME_MS))))
-    vad = load_webrtcvad(args.vad_level)
-    silero = load_silero(args.silero_model, np)
-    emit({"type": "filter", "filter": "silero" if silero is not None else "webrtc+spectral"})
 
     in_speech = False
     silence_frames = 0
@@ -391,20 +257,6 @@ def run_capture(np, pyaudio, args) -> None:
             if item is None:
                 return
             pcm, duration_ms = item
-            # 人声过滤也放后台：Silero 对 15s 段要几百毫秒，不能卡住 30ms 采集循环。
-            verdict = voice_verdict(np, pcm, vad, silero, args)
-            if not verdict["ok"]:
-                emit({
-                    "type": "drop",
-                    "ms": duration_ms,
-                    "reason": verdict["reason"],
-                    "sileroRatio": verdict["sileroRatio"],
-                    "vadRatio": verdict["vadRatio"],
-                    "voiceBand": verdict["voiceBand"],
-                    "flatness": verdict["flatness"],
-                })
-                continue
-            emit({"type": "speech", "ms": duration_ms})
             started_at = time.time()
             try:
                 result = post_segment(np, pcm, args.host_file, float(args.asr_timeout))
@@ -428,6 +280,7 @@ def run_capture(np, pyaudio, args) -> None:
             duration_ms = int(len(segment) * FRAME_MS)
             if duration_ms >= args.min_ms:
                 pcm = np.concatenate(segment)
+                emit({"type": "speech", "ms": duration_ms})
                 try:
                     post_queue.put_nowait((pcm, duration_ms))
                 except queue.Full:
@@ -491,8 +344,8 @@ def run_capture(np, pyaudio, args) -> None:
             pass
 
 
-def selftest(np, args) -> int:
-    """不碰声卡，用合成 PCM 验证切句 + 非人声过滤。"""
+def selftest(np) -> int:
+    """不碰声卡，用合成 PCM 验证切句。"""
     def tone(ms, amp):
         n = TARGET_RATE * ms // 1000
         t = np.arange(n, dtype=np.float32) / TARGET_RATE
@@ -530,45 +383,8 @@ def selftest(np, args) -> int:
             noise = 0.995 * noise + 0.005 * db
     if current:
         segments.append(len(current) * FRAME_MS)
-
-    # 一段白噪声：能量 VAD 会当“有声”，特征过滤应判成非人声。
-    rng = np.random.default_rng(0)
-    noise_pcm = np.clip(rng.normal(0, 0.08, TARGET_RATE) * 32767, -32768, 32767).astype(np.int16)
-    vad = load_webrtcvad(args.vad_level)
-    silero = load_silero(args.silero_model, np)
-    verdict = voice_verdict(np, noise_pcm, vad, silero, args)
-    emit({"type": "selftest", "segments": segments, "filter": verdict})
-    return 0 if segments and not verdict["ok"] else 1
-
-
-def resample_full(np, raw: bytes, rate: int, channels: int):
-    """整段 WAV 转 16k 单声道；和 to_mono_16k 不同，它不按 30ms 截断。"""
-    audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-    if channels > 1:
-        usable = (audio.size // channels) * channels
-        audio = audio[:usable].reshape(-1, channels).mean(axis=1)
-    if rate != TARGET_RATE and audio.size:
-        count = max(1, int(round(audio.size * TARGET_RATE / rate)))
-        audio = np.interp(np.linspace(0, audio.size - 1, count), np.arange(audio.size), audio)
-    return np.clip(audio * 32767.0, -32768, 32767).astype(np.int16)
-
-
-def check_wav(np, args) -> int:
-    import wave
-    with wave.open(args.check_wav, "rb") as fh:
-        channels = fh.getnchannels()
-        width = fh.getsampwidth()
-        rate = fh.getframerate()
-        raw = fh.readframes(fh.getnframes())
-    if width != 2:
-        emit({"type": "error", "code": "ear.check-wav-format", "error": "只支持 16-bit WAV"})
-        return 2
-    pcm = resample_full(np, raw, rate, channels)
-    vad = load_webrtcvad(args.vad_level)
-    silero = load_silero(args.silero_model, np)
-    verdict = voice_verdict(np, pcm, vad, silero, args)
-    emit({"type": "check-wav", "file": args.check_wav, "durationMs": int(pcm.size * 1000 / TARGET_RATE), **verdict})
-    return 0 if verdict["ok"] else 1
+    emit({"type": "selftest", "segments": segments})
+    return 0 if segments else 1
 
 
 def main() -> int:
@@ -584,21 +400,12 @@ def main() -> int:
     parser.add_argument("--min-ms", type=float, default=400.0)
     parser.add_argument("--max-ms", type=float, default=15000.0)
     parser.add_argument("--asr-timeout", type=float, default=180.0)
-    # 人声过滤：WebRTC VAD 帧占比 + 300–3400Hz 能量占比 + 频谱平坦度。
-    parser.add_argument("--vad-level", type=int, default=2)
-    parser.add_argument("--min-voice-ratio", type=float, default=0.3)
-    parser.add_argument("--min-voice-band", type=float, default=0.45)
-    parser.add_argument("--max-flatness", type=float, default=0.55)
-    parser.add_argument("--silero-model", default=os.path.join(os.path.expanduser("~"), ".dsh", "surfcore", "vrchat", "models", "silero_vad.onnx"))
-    parser.add_argument("--check-wav", default="")
     args = parser.parse_args()
 
     add_vendor(args.vendor)
     np = load_numpy()
     if args.selftest:
-        return selftest(np, args)
-    if args.check_wav:
-        return check_wav(np, args)
+        return selftest(np)
     pyaudio = load_pyaudio()
     if args.list:
         emit({"type": "devices", "devices": list_devices(pyaudio)})
