@@ -52,6 +52,9 @@
 - 说话：`src/vrchat-osc.js`（OSC chatbox 编码/144 截断）；`vrchat.osc` + `vrchat.voiceOut` 配置；
   `/dsh-surfcore/vrchat-api/speak`；MCP `vrchat_say`；`runtime/vrchat-voice.py` 把 TTS WAV
   播放到 CABLE Input；语音失败 `ignored:true`，chatbox 不受影响；设置页测试聊天框/语音。
+- Edge TTS：`src/edge-tts.js` + `runtime/vrchat-edge-tts.py`（edge-tts → MP3 → imageio-ffmpeg → WAV）；
+  `voiceOut.provider=default|edge`、edgeVoice/edgeRate/edgePitch/edgeProxy；不依赖云端密钥，
+  云端 503 时兜底；设置页可选声音/语速/音调/代理。
 - 文档：`docs/cases/2026-11-08-vrchat-vision-step1.md`、`docs/cases/2026-11-08-vrchat-asr-context.md`、
   `docs/cases/2026-11-08-vrchat-ear-loopback.md`、`docs/cases/2026-11-08-vrchat-osc-voice.md`、
   `docs/guides/SUBSYSTEM-VRCHAT.md`；README/CHANGELOG/ROADMAP/HANDOFF/FOLDER_MAP/索引同步。
@@ -68,7 +71,9 @@ npm run test:audit                     # 157/157 scripts passed（exit 0）
 powershell .../vrchat-capture.ps1 -Target screen  # 1920×1080 → 1280×720 ~100KB JPEG，ok:true
 python .../vrchat-ear.py --selftest    # 合成音频切句，segments 非空
 python .../vrchat-voice.py --list-output / --play test.wav --device "CABLE Input"  # 播放 ok
+echo "你好" | python .../vrchat-edge-tts.py --voice zh-CN-XiaoxiaoNeural --out test.wav  # Edge WAV ok
 真机：UDP 9000 由 VRChat PID 监听；测试 chatbox 包已发出；假 voxd → WAV → CABLE Input 播放 650ms，ok
+真机 Edge：service.testVoice → ok:true provider=edge durationMs=4776 device=CABLE Input，播放 4916ms
 ```
 注：`test-setup-dsh-idempotent.mjs` 在本机因 PATH 里没有 `dsh.cmd` 会被回滚（环境性），不在 `test:audit`。
 

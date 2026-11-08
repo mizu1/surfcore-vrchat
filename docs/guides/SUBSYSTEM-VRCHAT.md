@@ -91,7 +91,12 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
       "enabled": true,
       "device": "CABLE Input",
       "volume": 1,
-      "maxChars": 120
+      "maxChars": 120,
+      "provider": "default",
+      "edgeVoice": "zh-CN-XiaoxiaoNeural",
+      "edgeRate": "+0%",
+      "edgePitch": "+0Hz",
+      "edgeProxy": ""
     }
   }
 }
@@ -119,6 +124,10 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | `osc.maxChars` | chatbox 单条上限，默认/最大 144（按 Unicode 码点截断） |
 | `voiceOut.device` | 播放 TTS 的输出设备；默认 `CABLE Input`（VB-Cable 播放端），也可填设备 index |
 | `voiceOut.volume` | 播放音量 0.1~2；默认 1 |
+| `voiceOut.provider` | `default` = 语音页的本地/云端 TTS；`edge` = 微软 Edge 在线 TTS（免费、无密钥） |
+| `voiceOut.edgeVoice` | Edge 声音，默认 `zh-CN-XiaoxiaoNeural`；也可 `zh-CN-YunxiNeural` / `ja-JP-NanamiNeural` |
+| `voiceOut.edgeRate` / `edgePitch` | Edge 语速/音调，默认 `+0%` / `+0Hz` |
+| `voiceOut.edgeProxy` | 访问微软需要代理时填，例如 `http://127.0.0.1:7890` |
 
 > ⚠️ **P 是“截获”而不是“旁听”**：监视器只在 VRChat 位于前台时用 Windows `RegisterHotKey` 注册 P，
 > 所以按 P 不会同时打开 VRChat 的表情菜单/其它 P 键功能；离开游戏立刻注销，其它程序里打 P 正常。
@@ -228,22 +237,27 @@ vrchat_say({ text: "要说的话" })
   ├─ OSC /chatbox/typing false（先关输入框；输入框打开时 VRChat 会吞掉 input）
   ├─ 等 300ms
   ├─ OSC /chatbox/input [text, true]（官方 wiki 的 2 参数；最多 144 字，超出截断）
-  └─ 同步（并行）调 SurfCore 的 TTS：
-       socialV2.voice.tts（voxd 8765 / 云端 8767）→ WAV
+  └─ 同步（并行）合成 TTS（voiceOut.provider）：
+       ├─ default：socialV2.voice.tts（voxd 8765 / 云端 8767）→ WAV
+       └─ edge：runtime/vrchat-edge-tts.py（edge-tts + imageio-ffmpeg）→ WAV
        → runtime/vrchat-voice.py → pyaudiowpatch 播放到 CABLE Input
        → VRChat 麦克风选 CABLE Output 就能“听到”
 ```
 
 - **语音失败只忽略**：TTS 未开启、voxd 没起、设备找不到、播放报错，都只记 `status.voiceOut.lastError` 和日志；
   chatbox 仍然发出去，MCP 返回里会写“语音没播（已忽略）”。
+- **Edge TTS**：`voiceOut.provider=edge` 时直接走微软在线语音，不需要云端包密钥；
+  云端 503 时可切到它。需要网络 + `python -m pip install edge-tts imageio-ffmpeg`；
+  设置页可选声音/语速/音调/代理。
 - VRChat 侧设置：
   1. 打开 **OSC**（默认端口 9000）；
   2. 麦克风选 **CABLE Output**（VB-Audio Virtual Cable）；
   3. 不需要把系统默认播放改成 CABLE；TTS 直接写到 CABLE Input，正常耳机/扬声器仍走原设备。
-- 设置页 **OSC / 聊天框与语音** 可以改 OSC 地址/端口、测试聊天框、选播放设备、测试语音。
+- 设置页 **OSC / 聊天框与语音** 可以改 OSC 地址/端口、测试聊天框、选 TTS 引擎/播放设备、测试语音。
 - `chatbox/input` 是 UDP，没有回执；“测试聊天框”显示“已发送”只代表包发出去了，是否显示取决于 VRChat 是否开了 OSC。
 - **不要在 input 前发 `/chatbox/typing true`**：那会打开聊天输入框，VRChat 在输入框打开期间会吞掉 `/chatbox/input`。正确顺序是 typing false → 300ms → input（2 参数）。
-- 要真的出声，先到 **设置 → 语音** 开 TTS 并启动对应服务（voxd/GPT-SoVITS 或云端语音包）；没配就只发 chatbox。
+- 默认引擎要真的出声，先到 **设置 → 语音** 开 TTS 并启动对应服务（voxd/GPT-SoVITS 或云端语音包）；
+  不想折腾密钥/服务就选 **Edge TTS**。
 
 ## 5. 本地接口（给仓库外的 VRChat 注入器）
 

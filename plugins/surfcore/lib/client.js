@@ -7988,7 +7988,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
           kv("语音识别", asr.enabled === false ? "已关闭" : (asr.url ? `${asr.url}${asr.autoScreenshot === false ? " · 不自动截图" : " · 自动截图"}` : "未配置地址")),
           kv("耳朵", ear.enabled === false ? "已关闭" : (status.ear?.running ? `听 ${status.ear.device || `设备 ${status.ear.index}`} · 已识别 ${status.ear.segments} 段` : `未运行${status.ear?.lastError ? `：${status.ear.lastError}` : ""}`)),
           kv("OSC", osc.enabled === false ? "已关闭" : `${osc.host || "127.0.0.1"}:${osc.port || 9000}`),
-          kv("虚拟麦克风", voiceOut.enabled === false ? "已关闭" : `${voiceOut.device || "CABLE Input"}${status.voiceOut?.lastError ? " · 最近语音失败（已忽略）" : ""}`),
+          kv("虚拟麦克风", voiceOut.enabled === false ? "已关闭" : `${(voiceOut.provider || "default") === "edge" ? `Edge · ${voiceOut.edgeVoice || "zh-CN-XiaoxiaoNeural"}` : (voiceOut.device || "CABLE Input")}${status.voiceOut?.lastError ? " · 最近语音失败（已忽略）" : ""}`),
           status.lastError ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, status.lastError) : null,
           h("div", { className: "qbw-actions" },
             h(Btn, { disabled: !!busy || !enabled || !!dirty, onClick: testShot, title: dirty ? "先点底部保存，测试截图会使用旧参数" : "使用已保存的截图参数" }, busy === "shot" ? "截图中…" : "测试截图"),
@@ -8090,6 +8090,32 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
             h(Btn, { kind: "qbw-btn2", disabled: busy === "chatbox-test" || !!dirty, onClick: testChatbox, title: dirty ? "先保存再测试" : "发一条测试消息到 chatbox" },
               busy === "chatbox-test" ? "发送中…" : "测试聊天框")),
           field("启用虚拟麦克风语音", "把同一句话用 TTS 播放到 CABLE Input；VRChat 麦克风选 CABLE Output。语音失败只忽略，chatbox 不受影响", ["voiceOut", "enabled"], { kind: "switch" }),
+          h(Row, { label: "TTS 引擎", hint: "默认走「设置 → 语音」的本地/云端包；Edge TTS 是微软在线语音，免费、无需密钥，云端 503 时可兜底" },
+            h("select", {
+              className: "qbw-select",
+              value: voiceOut.provider || "default",
+              onChange: (e) => setV(["voiceOut", "provider"], e.target.value),
+            },
+              h("option", { value: "default" }, "插件默认（语音页：本地/云端）"),
+              h("option", { value: "edge" }, "Edge TTS（微软在线，免费/无密钥）"))),
+          (voiceOut.provider || "default") === "edge"
+            ? h("div", null,
+                h(Row, { label: "Edge 声音", hint: "微软 Edge 在线神经语音；中文常用晓晓/云希/晓伊" },
+                  h("select", {
+                    className: "qbw-select",
+                    value: voiceOut.edgeVoice || "zh-CN-XiaoxiaoNeural",
+                    onChange: (e) => setV(["voiceOut", "edgeVoice"], e.target.value),
+                  },
+                    h("option", { value: "zh-CN-XiaoxiaoNeural" }, "晓晓（中文女声）"),
+                    h("option", { value: "zh-CN-YunxiNeural" }, "云希（中文男声）"),
+                    h("option", { value: "zh-CN-XiaoyiNeural" }, "晓伊（中文女声）"),
+                    h("option", { value: "ja-JP-NanamiNeural" }, "七海（日文女声）"),
+                    h("option", { value: "en-US-AriaNeural" }, "Aria（英文女声）"))),
+                field("Edge 语速", "默认 +0%；例如 -10% / +20%", ["voiceOut", "edgeRate"], { kind: "text" }),
+                field("Edge 音调", "默认 +0Hz；例如 -5Hz / +5Hz", ["voiceOut", "edgePitch"], { kind: "text" }),
+                field("Edge 代理（可选）", "需要代理才能访问微软时填，例如 http://127.0.0.1:7890", ["voiceOut", "edgeProxy"], { kind: "text" }),
+                h("div", { className: "qbw-hint" }, "Edge TTS 不依赖云端包密钥，但需要网络和 python 包 edge-tts / imageio-ffmpeg；缺了会在测试语音里给出安装提示。"))
+            : h("div", { className: "qbw-hint" }, "当前用「设置 → 语音」的 TTS（本地 voxd 或云端包）；云端 503 时可切到 Edge TTS。"),
           h(Row, { label: "播放设备", hint: "要选 VB-Cable 的 CABLE Input（播放端）；不是 CABLE Output" },
             h("select", {
               className: "qbw-select",
@@ -8110,7 +8136,9 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
           voiceMsg ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, voiceMsg) : null,
           status.voiceOut?.lastError ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, `最近语音失败（已忽略）：${status.voiceOut.lastError}`) : null,
           h("div", { className: "qbw-hint", style: { marginTop: "4px" } },
-            "TTS 用的是「语音」页的配置（voxd / 云端语音包）；语音模型没开或报错时，chatbox 仍然会发。"),
+            (voiceOut.provider || "default") === "edge"
+              ? "当前是 Edge TTS（微软在线）：不读语音页的云端/本地包，云端 503 也能用；语音失败仍然只忽略。"
+              : "TTS 用的是「语音」页的配置（voxd / 云端语音包）；语音模型没开或报错时，chatbox 仍然会发。"),
           h("div", { className: "qbw-group" }, "说话与隐私"),
           field("单条回复上限（字）", "默认 180；会念出来的场景要短", ["replyMaxChars"], { kind: "number", min: 20, max: 600, step: 10 }),
           field("主人私聊提示", "主人在 VRChat 时，QQ 主人私聊提示词带一句场景说明；群聊永远不加", ["noticeInPrivateChat"], { kind: "switch" }),

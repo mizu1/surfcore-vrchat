@@ -49,6 +49,7 @@ import { memoryCardPromptBlock } from './memory-card.js';
 import { readCurrentCharacter, readPersonaLayerText } from '../../../src/character-persona.js';
 import { buildPersonaIdentity, personaNameFromCard } from '../../../src/persona-identity.js';
 import { synthesizeToFile } from '../../../src/voice-tts.js';
+import { synthesizeEdgeToFile } from '../../../src/edge-tts.js';
 import { buildChatboxMessage, buildTypingMessage, encodeOscMessage } from '../../../src/vrchat-osc.js';
 import { PLUGIN_ROOT } from './paths.js';
 
@@ -1134,29 +1135,55 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     if (!config.voiceOut.enabled) {
       return { ok: false, ignored: true, code: 'vrchat.voice-disabled', error: '虚拟麦克风语音已关闭' };
     }
-    const tts = voiceTtsSettings();
-    if (!tts.enabled) {
-      return { ok: false, ignored: true, code: 'vrchat.voice-tts-disabled', error: '语音合成未开启（设置 → 语音 → TTS）' };
-    }
     const spoken = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, config.voiceOut.maxChars);
     if (!spoken) return { ok: false, ignored: true, code: 'vrchat.voice-empty', error: '要念的内容是空的' };
+    const provider = config.voiceOut.provider === 'edge' ? 'edge' : 'default';
     try {
-      const synth = await synthesizeToFile({
-        text: spoken,
-        character: tts.character,
-        baseUrl: tts.baseUrl,
-        timeoutMs: tts.timeoutMs,
-        cacheVersion: tts.cacheVersion,
-        outDir: voiceDir,
-      });
+      let synth;
+      let voiceName = '';
+      if (provider === 'edge') {
+        // Edge TTS 不依赖语音页的 local/cloud 开关，云端 503 时也能兜底。
+        voiceName = config.voiceOut.edgeVoice || 'zh-CN-XiaoxiaoNeural';
+        synth = await synthesizeEdgeToFile({
+          text: spoken,
+          voice: voiceName,
+          rate: config.voiceOut.edgeRate,
+          pitch: config.voiceOut.edgePitch,
+          proxy: config.voiceOut.edgeProxy,
+          outDir: voiceDir,
+          timeoutMs: 60000,
+        });
+      } else {
+        const tts = voiceTtsSettings();
+        if (!tts.enabled) {
+          return { ok: false, ignored: true, code: 'vrchat.voice-tts-disabled', error: '语音合成未开启（设置 → 语音 → TTS）' };
+        }
+        voiceName = tts.character;
+        synth = await synthesizeToFile({
+          text: spoken,
+          character: tts.character,
+          baseUrl: tts.baseUrl,
+          timeoutMs: tts.timeoutMs,
+          cacheVersion: tts.cacheVersion,
+          outDir: voiceDir,
+        });
+      }
       const played = await runVoicePlayback(synth.path);
       voiceState = { lastError: '', lastAt: nowIso(), lastDevice: played.device, lastMs: played.ms };
-      pluginLog(`[vrchat] 语音已播放：${spoken.slice(0, 40)}…（${played.device || '未知设备'}，${played.ms}ms）`);
-      return { ok: true, durationMs: synth.durationMs, device: played.device, ms: played.ms, cached: synth.cached === true };
+      pluginLog(`[vrchat] ${provider === 'edge' ? 'Edge ' : ''}语音已播放：${spoken.slice(0, 40)}…（${played.device || '未知设备'}，${played.ms}ms）`);
+      return {
+        ok: true,
+        provider,
+        voice: voiceName,
+        durationMs: synth.durationMs,
+        device: played.device,
+        ms: played.ms,
+        cached: synth.cached === true,
+      };
     } catch (error) {
       const message = String(error?.message ?? error).slice(0, 240);
       voiceState = { ...voiceState, lastError: message, lastAt: nowIso() };
-      pluginLog('[vrchat] 语音失败（已忽略，chatbox 不受影响）：', message);
+      pluginLog(`[vrchat] ${provider === 'edge' ? 'Edge ' : ''}语音失败（已忽略，chatbox 不受影响）：`, message);
       return { ok: false, ignored: true, code: String(error?.code || 'vrchat.voice-failed'), error: message };
     }
   }

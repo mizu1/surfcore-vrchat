@@ -49,6 +49,8 @@ console.log('## 1. 配置收敛');
   ok(defaults.ear.enabled === true && defaults.ear.thresholdDb === -38 && defaults.ear.silenceMs === 700, '耳朵默认开启（-38dB / 700ms）');
   ok(defaults.osc.enabled === true && defaults.osc.port === 9000, 'OSC 默认开启、端口 9000');
   ok(defaults.voiceOut.enabled === true && defaults.voiceOut.device === 'CABLE Input', '语音默认播放到 CABLE Input');
+  ok(defaults.voiceOut.provider === 'default' && defaults.voiceOut.edgeVoice === 'zh-CN-XiaoxiaoNeural', 'TTS 默认走语音页，Edge 声音默认晓晓');
+  ok(normalizeVrchatConfig({ voiceOut: { provider: 'edge', edgeVoice: 'zh-CN-YunxiNeural' } }).voiceOut.provider === 'edge', 'TTS 引擎可选 Edge');
   const dirty = normalizeVrchatConfig({
     enabled: 'yes',
     preset: '  custom  ',
@@ -272,6 +274,9 @@ console.log('## 8.5 设置页 VRChat 标签');
   ok(index.includes("suffix === '/voice-devices'") && index.includes("suffix === '/chatbox-test'") && index.includes("suffix === '/voice-test'"), 'OSC/语音测试接口存在');
   ok(fs.existsSync(path.join(ROOT, 'plugins', 'surfcore', 'runtime', 'vrchat-ear.py')), '耳朵 Python 采集脚本存在');
   ok(fs.existsSync(path.join(ROOT, 'plugins', 'surfcore', 'runtime', 'vrchat-voice.py')), '虚拟麦克风 Python 播放脚本存在');
+  ok(fs.existsSync(path.join(ROOT, 'plugins', 'surfcore', 'runtime', 'vrchat-edge-tts.py')), 'Edge TTS Python helper 存在');
+  ok(fs.existsSync(path.join(ROOT, 'src', 'edge-tts.js')), 'Edge TTS Node 客户端存在');
+  ok(client.includes('Edge TTS') && client.includes('["voiceOut", "provider"]'), '设置页有 Edge TTS 选项');
   const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-vrchat.js'), 'utf8');
   ok(mcp.includes("'vrchat_say'") && mcp.includes("'/speak'"), 'MCP 有 vrchat_say → /speak');
   const preset = fs.readFileSync(path.join(ROOT, 'dsh', 'agent-presets', 'vrchat', 'agent.cordis.yml'), 'utf8');

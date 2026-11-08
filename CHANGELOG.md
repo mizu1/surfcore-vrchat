@@ -25,6 +25,8 @@
   现在保存会自动补 `voices/age12-cloud/voice.json`，启动报错会指出缺哪个字段。
 - 新增 VRChat「说话」：OSC chatbox（默认 9000）+ MCP `vrchat_say`；同一句话同时用
   SurfCore TTS 播放到 CABLE Input（虚拟麦克风），语音失败自动忽略，chatbox 不受影响。
+- VRChat 语音输出新增 **Edge TTS** 选项：`voiceOut.provider=edge` 时直接走微软在线语音
+  （免费、无需密钥，可选晓晓/云希/晓伊/七海/Aria、语速/音调/代理）；云端 503 时可兜底。
 
 ### 未做
 

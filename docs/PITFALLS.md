@@ -4206,3 +4206,36 @@ Get-NetUDPEndpoint -LocalPort 9000    # 应看到 VRChat PID
 - **“保存成功”必须能被读回**：UI 保存后要 read 回显；这次 read 显示空就是信号。
 - **可选目录不能假设存在**：zip/解压/空目录都会让 `readdir` 失败；创建型写入要 mkdir。
 - **错误文案要区分缺哪个字段**，否则用户会反复重填已经存在的密钥。
+
+## #133（2026-11-08）云端 503 兜底：VRChat 语音输出加 Edge TTS
+
+**现象**
+- 云端语音包「测试连接/合成」报 `HTTP 503`；此时 VRChat 的 `vrchat_say` 语音也失败（只发 chatbox）。
+- 需要不填密钥、能立刻用的 TTS 兜底。
+
+**机制**
+- Edge TTS 是微软在线服务，**只返回 MP3**；本地播放/复用需要 WAV。
+- Windows 没有内置 ffmpeg 命令；Python 的 `imageio-ffmpeg` wheel 自带 ffmpeg，可直接转换。
+- Edge 不需要 AppID/AccessKey，但需要网络；代理可选。
+- 不能用命令行传中文文本（Windows 代码页/长度），helper 用 **stdin UTF-8** 读。
+- ffmpeg 临时输出如果扩展名是 `.tmp`，ffmpeg 猜不到格式会失败；要用 `.tmp.wav` 或 `-f wav`。
+
+**修法**
+- `src/edge-tts.js`：内容寻址缓存 WAV；spawn Python helper，stdin 传文本，解析 JSON。
+- `runtime/vrchat-edge-tts.py`：`edge-tts` 拉 MP3 → `imageio-ffmpeg` 转 24k 单声道 WAV；
+  缺依赖/网络失败给 `edge.missing-deps` / `edge.synth-failed` + hint。
+- `vrchat.voiceOut.provider`：`default`（语音页本地/云端）或 `edge`；
+  `voiceOut.edgeVoice/edgeRate/edgePitch/edgeProxy` 配置，设置页可选声音/语速/音调/代理。
+- Edge 在 `playVoice` 里独立分支，不要求 `socialV2.voice.tts.enabled`；失败仍然只忽略，chatbox 不受影响。
+- 不改全局 `socialV2.voice.tts.route`，QQ/桌宠仍走原 TTS；Edge 只服务 VRChat `voiceOut`。
+
+**真机验证**
+```text
+service.testVoice('你好，这是 VRChat Edge TTS 端到端测试。')
+→ ok:true, provider:"edge", voice:"zh-CN-XiaoxiaoNeural", durationMs:4776, device:"CABLE Input ..."
+```
+
+**残余**
+- Edge 依赖微软在线服务，偶发 401/503；按“忽略”处理，chatbox 仍在。
+- 首次使用需要 `python -m pip install edge-tts imageio-ffmpeg`；没装时测试语音会指出缺依赖。
+- Edge 只影响 VRChat 的 `voiceOut`；如果想让 QQ/桌宠也用 Edge，要另改全局 `socialV2.voice.tts.route`（本次未做）。
