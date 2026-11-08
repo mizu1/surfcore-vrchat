@@ -4252,7 +4252,7 @@ service.testVoice('你好，这是 VRChat Edge TTS 端到端测试。')
   两者都空 → 返回 `{ok:true, skipped:"empty-asr"}`，**不 sendPromptNow**，不截图等待。
 - 耳朵 helper 把 `/asr` 返回的 `skipped` 带进 `segment` 事件；插件日志写“空 ASR 跳过”，
   不增加“已识别 N 段”计数。
-- ASR **失败**仍然投一轮“没听清”（失败可见），与空结果区分。
+- ASR **失败**也已静默：只返回 code/hint、写 state/日志，不投“没听清”prompt。
 
 **验证**
 ```text
