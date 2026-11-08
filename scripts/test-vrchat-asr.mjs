@@ -167,10 +167,11 @@ console.log('## 6. Python 耳朵脚本 selftest（无 Python 时跳过）');
   if (py.error || py.status !== 0) {
     console.log(`  ⏭  跳过：${py.error?.message || `python 退出码 ${py.status}`}`);
   } else {
-    const line = String(py.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).find((s) => s.startsWith('{'));
+    const line = String(py.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).find((s) => s.includes('"type": "selftest"'));
     let data = null;
     try { data = JSON.parse(line); } catch {}
     ok(data?.type === 'selftest' && Array.isArray(data.segments) && data.segments.length >= 1, '耳朵 VAD 能从合成音频切出句子');
+    ok(data?.filter?.ok === false, '耳朵人声过滤会把白噪声判成非人声');
   }
 }
 

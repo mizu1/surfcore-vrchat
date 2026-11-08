@@ -47,6 +47,7 @@ console.log('## 1. 配置收敛');
   ok(defaults.hotkey.key === 'P', '热键默认 P');
   ok(defaults.asr.enabled === true && defaults.asr.url.endsWith('/v1/audio/transcriptions'), 'ASR 默认开启并指向 MOSS 转写端点');
   ok(defaults.ear.enabled === true && defaults.ear.thresholdDb === -38 && defaults.ear.silenceMs === 700, '耳朵默认开启（-38dB / 700ms）');
+  ok(defaults.ear.vadLevel === 2 && defaults.ear.minVoiceRatio === 0.3, '耳朵默认 Silero 人声阈值 0.3 / VAD 级别 2');
   ok(defaults.osc.enabled === true && defaults.osc.port === 9000, 'OSC 默认开启、端口 9000');
   ok(defaults.voiceOut.enabled === true && defaults.voiceOut.device === 'CABLE Input', '语音默认播放到 CABLE Input');
   const dirty = normalizeVrchatConfig({

@@ -20,6 +20,8 @@
 - 新增 VRChat「耳朵」：VRChat 运行时用 WASAPI Loopback 听扬声器输出（不是麦克风），
   能量 VAD 切句后自动走 MOSS ASR；设置页可选设备、阈值、静音、最长段，安装依赖/重启监听；
   只在游戏进程存在时启动，退出即停。
+- 耳朵新增人声过滤：Silero VAD 帧占比 + 300–3400Hz 能量占比，低于阈值直接丢弃，不送 MOSS；
+  WebRTC + 频谱兜底；设置页可调人声阈值/VAD 级别，日志/状态显示丢弃段。
 - 新增 VRChat「说话」：OSC chatbox（默认 9000）+ MCP `vrchat_say`；同一句话同时用
   SurfCore TTS 播放到 CABLE Input（虚拟麦克风），语音失败自动忽略，chatbox 不受影响。
 

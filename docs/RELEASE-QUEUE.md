@@ -42,6 +42,9 @@
 - 耳朵：`runtime/vrchat-ear.py`（pyaudiowpatch WASAPI Loopback + 能量 VAD + 后台 POST 队列）；
   `vrchat.ear` 配置；VRChat 进程存在时自动启动、退出即停；设置页设备枚举/阈值/静音/最长段、
   安装依赖、重启耳朵；不需要麦克风，听的是扬声器输出。
+- 人声过滤：段级 Silero VAD（onnxruntime + 2.3MB 模型）+ 300–3400Hz 能量底线；
+  低于 `ear.minVoiceRatio` 直接丢弃，不送 MOSS；WebRTC + 频谱兜底；设置页可调阈值/VAD 级别，
+  日志/状态显示“丢弃 N 段”；依赖安装会一起装 pyaudiowpatch / webrtcvad / onnxruntime + 模型（约 20MB）。
 - 说话：`src/vrchat-osc.js`（OSC chatbox 编码/144 截断）；`vrchat.osc` + `vrchat.voiceOut` 配置；
   `/dsh-surfcore/vrchat-api/speak`；MCP `vrchat_say`；`runtime/vrchat-voice.py` 把 TTS WAV
   播放到 CABLE Input；语音失败 `ignored:true`，chatbox 不受影响；设置页测试聊天框/语音。
@@ -59,9 +62,12 @@ node scripts/test-agent-preset-patches.mjs  # 3 个 preset + 守卫裸说明符�
 node scripts/test-audit-setup.mjs      # 第 4 个 MCP 幂等/回滚，PASS
 npm run test:audit                     # 157/157 scripts passed（exit 0）
 powershell .../vrchat-capture.ps1 -Target screen  # 1920×1080 → 1280×720 ~100KB JPEG，ok:true
-python .../vrchat-ear.py --selftest    # 合成音频切句，segments 非空
+python .../vrchat-ear.py --selftest    # 合成音频切句 + 白噪声 filter.ok=false
+python .../vrchat-ear.py --check-wav speech.wav  # Silero 0.717，ok:true
+python .../vrchat-ear.py --check-wav alarm.wav   # Silero 0.213，ok:false（silero-ratio）
 python .../vrchat-voice.py --list-output / --play test.wav --device "CABLE Input"  # 播放 ok
 真机：UDP 9000 由 VRChat PID 监听；测试 chatbox 包已发出；假 voxd → WAV → CABLE Input 播放 650ms，ok
+耳朵实跑 20s：filter:silero，连续 10 段非人声全部 drop，没有送 MOSS
 ```
 注：`test-setup-dsh-idempotent.mjs` 在本机因 PATH 里没有 `dsh.cmd` 会被回滚（环境性），不在 `test:audit`。
 
