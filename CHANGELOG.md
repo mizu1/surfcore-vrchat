@@ -30,6 +30,8 @@
 - ASR 返回空（无 text/segments）不再触发模型回合，返回 `skipped:"empty-asr"`；
   推理端过滤非人声后不会每段空音频都叫醒 AI 烧 token。
 - ASR 失败也完全静默：只返回 code/hint、写 `state.lastError` 和日志，不再投“没听清”prompt。
+- AI 回复默认带上最近一条 ASR：`voiceOut.echoHeard=true`，chatbox/语音前自动加「听到：…」，
+  避免思考久后别人不知道在接哪句；模型自己已引用时不重复，设置页可关。
 
 ### 未做
 

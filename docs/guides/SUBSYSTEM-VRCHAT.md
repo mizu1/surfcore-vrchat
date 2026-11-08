@@ -92,6 +92,7 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
       "device": "CABLE Input",
       "volume": 1,
       "maxChars": 120,
+      "echoHeard": true,
       "provider": "default",
       "edgeVoice": "zh-CN-XiaoxiaoNeural",
       "edgeRate": "+0%",
@@ -124,6 +125,7 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | `osc.maxChars` | chatbox 单条上限，默认/最大 144（按 Unicode 码点截断） |
 | `voiceOut.device` | 播放 TTS 的输出设备；默认 `CABLE Input`（VB-Cable 播放端），也可填设备 index |
 | `voiceOut.volume` | 播放音量 0.1~2；默认 1 |
+| `voiceOut.echoHeard` | 回复时把最近一条 ASR 文本作为「听到：…」前缀加到 chatbox 和语音；默认开 |
 | `voiceOut.provider` | `default` = 语音页的本地/云端 TTS；`edge` = 微软 Edge 在线 TTS（免费、无密钥） |
 | `voiceOut.edgeVoice` | Edge 声音，默认 `zh-CN-XiaoxiaoNeural`；也可 `zh-CN-YunxiNeural` / `ja-JP-NanamiNeural` |
 | `voiceOut.edgeRate` / `edgePitch` | Edge 语速/音调，默认 `+0%` / `+0Hz` |
@@ -247,6 +249,9 @@ vrchat_say({ text: "要说的话" })
 
 - **语音失败只忽略**：TTS 未开启、voxd 没起、设备找不到、播放报错，都只记 `status.voiceOut.lastError` 和日志；
   chatbox 仍然发出去，MCP 返回里会写“语音没播（已忽略）”。
+- **回复带上听到的话**：默认 `voiceOut.echoHeard=true`，`vrchat_say` 会把最近一条 ASR 文本作为
+  `听到：…` 前缀加到 chatbox 和语音（144/120 字上限内，优先保留回复）。AI 思考慢时别人也知道它在接哪句；
+  设置页可关。模型自己已经用“听到/你说”开头时不重复。
 - **Edge TTS**：`voiceOut.provider=edge` 时直接走微软在线语音，不需要云端包密钥；
   云端 503 时可切到它。需要网络 + `python -m pip install edge-tts imageio-ffmpeg`；
   设置页可选声音/语速/音调/代理。

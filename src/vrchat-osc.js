@@ -59,6 +59,31 @@ export function clampChatboxText(text, maxChars = 144) {
   return { text: `${chars.slice(0, Math.max(1, limit - 1)).join('')}…`, truncated: true, chars: chars.length };
 }
 
+function clipCodePoints(text, max) {
+  const chars = Array.from(String(text ?? ''));
+  if (chars.length <= max) return chars.join('');
+  return `${chars.slice(0, Math.max(1, max - 1)).join('')}…`;
+}
+
+/**
+ * AI 思考慢时，把“刚听到的话”放在回复前面，避免别人不知道它在接哪句。
+ * 总量按 VRChat chatbox / TTS 的字符上限控制；reply 优先保留。
+ * @returns {{text:string, quoted:boolean, chars:number}}
+ */
+export function composeHeardReply(reply, heard, maxChars = 144) {
+  const limit = Math.max(20, Math.min(144, Math.trunc(Number(maxChars) || 144)));
+  const body = String(reply ?? '').replace(/\s+/g, ' ').trim();
+  const quote = String(heard ?? '').replace(/\s+/g, ' ').trim();
+  if (!quote) return { text: clipCodePoints(body, limit), quoted: false, chars: Array.from(body).length };
+  const quoteBudget = Math.min(60, Math.max(8, limit - 24));
+  const clippedQuote = clipCodePoints(quote, quoteBudget);
+  const prefix = `听到：${clippedQuote}\n`;
+  const room = limit - Array.from(prefix).length;
+  if (room < 8) return { text: clipCodePoints(body, limit), quoted: false, chars: Array.from(body).length };
+  const text = `${prefix}${clipCodePoints(body, room)}`;
+  return { text, quoted: true, chars: Array.from(text).length };
+}
+
 // VRChat 当前 wiki 只写 (string, bool) 两个参数；第三个提示音参数不是所有版本都吃，
 // 而且 2 参数是刚在真游戏里验证过能显示的组合。
 export function buildChatboxMessage(text, { maxChars = 144 } = {}) {

@@ -4264,3 +4264,27 @@ node scripts/test-vrchat-asr.mjs
 - 空结果不触发模型，但截图仍可能已经按下快门（与转写并行）；目前只丢弃，不重复使用。
 - 2026-11-08 17:30 更新：ASR **失败**也已改为完全静默（不投“没听清”prompt）；
   只保留 `{ok:false, code, error, hint}`、`state.lastError` 和 plugin.log。
+
+## #135（2026-11-08）AI 思考慢，回复时自动带上「听到：…」
+
+**现象**
+- 语音触发后 AI 要思考几秒到几十秒；等它开口时，旁边的人已经不知道它在回哪句。
+
+**修法**
+- `handleAudio` 把非空 ASR 文本记到 `pendingHeard`（180 秒有效）。
+- `speak` 调 `composeHeardReply(reply, heard, maxChars)`：chatbox 用 144、语音用 120；
+  前缀 `听到：<最近 ASR>\n`，优先保留回复，超出截断。
+- chatbox 发送成功后清掉 `pendingHeard`，避免下一条无关回复引用旧话。
+- 模型自己以“听到/你说/你刚才说”开头时不重复；preset 也告诉模型只写回应、不要重复。
+- 设置页 `voiceOut.echoHeard` 可关，默认开。
+
+**验证**
+```text
+node scripts/test-vrchat.mjs   # 6.7：有前缀/无听到/120 字截断
+service 端到端：handleAudio → speak，heardQuoted:true
+```
+
+**残余**
+- 只引用最近一条 ASR；多句连发时旧句会被覆盖。
+- 前缀会占用 chatbox/语音字数，长回复会被截短；需要完整回复时关掉 echoHeard。
+- 截图/上下文里本来就有 ASR 全文，前缀只是给“人”看的，不改变模型上下文。

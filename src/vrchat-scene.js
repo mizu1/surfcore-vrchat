@@ -72,6 +72,8 @@ export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
     device: 'CABLE Input',
     volume: 1,
     maxChars: 120,
+    // 把最近一条 ASR 文本作为「听到：…」前缀加到回复里，避免思考久后别人不知道在接哪句。
+    echoHeard: true,
     // default = 设置 → 语音 的 TTS（本地/云端包）；edge = 微软 Edge 在线 TTS（免费、无密钥）
     provider: 'default',
     edgeVoice: 'zh-CN-XiaoxiaoNeural',
@@ -187,6 +189,7 @@ export function normalizeVrchatConfig(raw = {}) {
       device: String(voiceOut.device ?? DEFAULT_VRCHAT_CONFIG.voiceOut.device).trim().slice(0, 120) || DEFAULT_VRCHAT_CONFIG.voiceOut.device,
       volume: Number.isFinite(Number(voiceOut.volume)) ? Math.min(2, Math.max(0.1, Number(voiceOut.volume))) : DEFAULT_VRCHAT_CONFIG.voiceOut.volume,
       maxChars: intIn(voiceOut.maxChars, DEFAULT_VRCHAT_CONFIG.voiceOut.maxChars, 20, 300),
+      echoHeard: boolOr(voiceOut.echoHeard, DEFAULT_VRCHAT_CONFIG.voiceOut.echoHeard),
       provider: strIn(voiceOut.provider, DEFAULT_VRCHAT_CONFIG.voiceOut.provider, ['default', 'edge']),
       edgeVoice: String(voiceOut.edgeVoice ?? DEFAULT_VRCHAT_CONFIG.voiceOut.edgeVoice).trim().slice(0, 80) || DEFAULT_VRCHAT_CONFIG.voiceOut.edgeVoice,
       edgeRate: String(voiceOut.edgeRate ?? DEFAULT_VRCHAT_CONFIG.voiceOut.edgeRate).trim().slice(0, 12) || DEFAULT_VRCHAT_CONFIG.voiceOut.edgeRate,
@@ -494,6 +497,7 @@ export function summarizeVrchatStatus({ config, state, watcher, ear, voice, sess
       device: cfg.voiceOut.device,
       provider: cfg.voiceOut.provider,
       edgeVoice: cfg.voiceOut.edgeVoice,
+      echoHeard: cfg.voiceOut.echoHeard,
       lastError: String(voice?.lastError || ''),
       lastAt: voice?.lastAt || '',
       lastDevice: String(voice?.lastDevice || ''),

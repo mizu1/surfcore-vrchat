@@ -8098,6 +8098,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
             },
               h("option", { value: "default" }, "插件默认（语音页：本地/云端）"),
               h("option", { value: "edge" }, "Edge TTS（微软在线，免费/无密钥）"))),
+          field("回复时带上听到的话", "最近一条 ASR 文本会作为「听到：…」前缀加到 chatbox 和语音；AI 思考久时别人知道它在接哪句", ["voiceOut", "echoHeard"], { kind: "switch" }),
           (voiceOut.provider || "default") === "edge"
             ? h("div", null,
                 h(Row, { label: "Edge 声音", hint: "微软 Edge 在线神经语音；中文常用晓晓/云希/晓伊" },

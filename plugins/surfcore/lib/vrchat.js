@@ -50,7 +50,7 @@ import { readCurrentCharacter, readPersonaLayerText } from '../../../src/charact
 import { buildPersonaIdentity, personaNameFromCard } from '../../../src/persona-identity.js';
 import { synthesizeToFile } from '../../../src/voice-tts.js';
 import { synthesizeEdgeToFile } from '../../../src/edge-tts.js';
-import { buildChatboxMessage, buildTypingMessage, encodeOscMessage } from '../../../src/vrchat-osc.js';
+import { buildChatboxMessage, buildTypingMessage, encodeOscMessage, composeHeardReply } from '../../../src/vrchat-osc.js';
 import { PLUGIN_ROOT } from './paths.js';
 
 const RUNTIME_DIR = path.join(PLUGIN_ROOT, 'runtime');
@@ -156,6 +156,8 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   let earStderr = '';
   const voiceDir = path.join(root, 'voice');
   let voiceState = { lastError: '', lastAt: '', lastDevice: '', lastMs: 0 };
+  // 最近一条 ASR 文本：AI 思考慢，回复时自动加「听到：…」前缀。
+  let pendingHeard = null;
   let heartbeatTimer = null;
   let hostTimer = null;
   let disposed = false;
@@ -1197,11 +1199,26 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     if (!config.enabled) return disabledResult();
     const say = String(text ?? '').trim();
     if (!say) return { ok: false, code: 'vrchat.empty-text', error: '要发的话是空的', hint: '传一段非空文本' };
-    const [chatbox, voice] = await Promise.all([sendChatbox(say), playVoice(say)]);
-    if (chatbox.ok !== true) {
-      return { ok: false, code: chatbox.code, error: chatbox.error, hint: chatbox.hint, chatbox, voice };
+    let chatText = say;
+    let voiceText = say;
+    let heardQuoted = false;
+    const heard = config.voiceOut.echoHeard !== false ? pendingHeard : null;
+    // 模型自己已经用“听到/你说”开头就不重复；否则自动把最近 ASR 文本放到回复前。
+    if (heard && Date.now() - Number(heard.at || 0) <= 180000 && !/^(听到|你说|你刚才说)[：:]/.test(say)) {
+      const chat = composeHeardReply(say, heard.text, config.osc.maxChars || 144);
+      const voice = composeHeardReply(say, heard.text, config.voiceOut.maxChars || 120);
+      if (chat.quoted) {
+        chatText = chat.text;
+        voiceText = voice.text;
+        heardQuoted = true;
+      }
     }
-    return { ok: true, text: say, chatbox, voice };
+    const [chatbox, voice] = await Promise.all([sendChatbox(chatText), playVoice(voiceText)]);
+    if (chatbox.ok === true) pendingHeard = null;
+    if (chatbox.ok !== true) {
+      return { ok: false, code: chatbox.code, error: chatbox.error, hint: chatbox.hint, chatbox, voice, heardQuoted };
+    }
+    return { ok: true, text: say, chatbox, voice, heardQuoted };
   }
 
   async function testVoice(text = '你好，我是 SurfCore 的 VRChat 语音测试。') {
@@ -1430,6 +1447,8 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       return { ok: false, code: 'vrchat.not-running', error: 'VRChat 没在运行', hint: '启动游戏后再发语音；或先调用 /attach' };
     }
     const cfg = maybeReloadConfig();
+    // 新语音进来：旧的“听到”不能再被下一次回复引用。
+    pendingHeard = null;
     // 截图与转写并行：先按下快门，避免 ASR 跑了 8 秒后画面已经变了。
     const shotPromise = cfg.asr.autoScreenshot
       ? capture({ target: 'vrchat', requireForeground: true })
@@ -1506,6 +1525,8 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     }
 
     try {
+      const heardText = String(transcription.text || transcription.segments.at(-1)?.text || '').trim().slice(0, 200);
+      pendingHeard = heardText ? { text: heardText, at: Date.now() } : null;
       const sent = await sendPromptNow({ reason: 'voice', text, image: shot });
       pluginLog(`[vrchat] 语音识别完成：${asr.result.segments.length} 段 / ${asr.result.speakers.length} 位说话人 / ${asr.latencyMs}ms，已送进会话${shot ? '（含截图）' : '（无截图）'}`);
       return {
@@ -1517,6 +1538,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
         shotError,
       };
     } catch (error) {
+      pendingHeard = null;
       const code = String(error?.code || 'vrchat.prompt-failed');
       const message = String(error?.message ?? error).slice(0, 240);
       lastError = `${message}${error?.hint ? `｜${error.hint}` : ''}`;
