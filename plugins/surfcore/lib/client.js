@@ -7928,7 +7928,15 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
           setEarMsg(`${e.message}${e.hint ? `\n下一步：${e.hint}` : ""}`);
         } finally { setBusy(""); }
       };
-      const installEar = () => act("ear-install", () => api("/vrchat/ear-install", { method: "POST", body: {} }), "✓ 耳朵依赖已安装");
+      const installEar = async () => {
+        const r = await act("ear-install", () => api("/vrchat/ear-install", { method: "POST", body: {} }), "✓ 耳朵依赖已安装");
+        if (r?.modelError) {
+          setEarMsg(`依赖已装好，但 Silero 模型下载失败：${r.modelError}\n当前会退回 WebRTC + 频谱过滤；网络恢复后再点一次。`);
+        } else if (r?.ok) {
+          setEarMsg("");
+          void loadEarDevices();
+        }
+      };
       const restartEar = () => act("ear-restart", () => api("/vrchat/ear-restart", { method: "POST", body: {} }), "✓ 耳朵已重启");
 
       useEffect(() => { void loadEarDevices(); }, []);
