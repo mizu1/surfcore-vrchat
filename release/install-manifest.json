@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "version": "0.8.9",
   "source": "git:HEAD",
-  "generatedAt": "2026-11-08T00:46:10.740Z",
+  "generatedAt": "2026-11-08T00:48:01.143Z",
   "files": {
     ".gitignore": "d9e82590cbbd60ac76a76b9af90150aac6322a265d3f23dba48cf79ee055bcb2",
     ".npmrc": "a093bb2fed59d699b7f9a62a5203cc196054c624e9c39c6d908c9e7db5dd2464",
@@ -329,7 +329,7 @@
     "plugins/surfcore/runtime/run.bat": "45b1166958cc80c71e6670ba9cb70138365ee36167bd58cc6e5277e97bd789d3",
     "plugins/surfcore/runtime/stop.bat": "21d1207d593619a00eaf578658e9900c1f41e4c728b1cc24ff4d4ae4e1cdab62",
     "plugins/surfcore/runtime/vrchat-capture.ps1": "5a4ca81daee37e415447a117411bc868d259ba2a0c241e4aaaabbeffe310a669",
-    "plugins/surfcore/runtime/vrchat-ear.py": "8a66a5549772eb36652e5d9584a792f8e66010955ff4001db017c482b76f1e8b",
+    "plugins/surfcore/runtime/vrchat-ear.py": "ca8919dfbc76a07a8383c9b4551ce61f635e4576905e714fcc7c15973ccff6ef",
     "plugins/surfcore/runtime/vrchat-voice.py": "5431527e7b5bcc3a42817b7b05dc9842df129870e0eea65d614998826e533b94",
     "plugins/surfcore/runtime/vrchat-watch.ps1": "8396d52283d8a7984dbea1be2fa5393b21eaf2b3529507bcb36a8eacfd439eae",
     "plugins/surfcore/scripts/test-admin-bili-prompt.mjs": "0c35a1c111bf3950846b60c377bd859aba92647cd1f1f2555e988b73f0da432a",
