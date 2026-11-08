@@ -32,6 +32,8 @@
 - ASR 失败也完全静默：只返回 code/hint、写 `state.lastError` 和日志，不再投“没听清”prompt。
 - AI 回复前单独显示最近一条 ASR：`voiceOut.echoHeard=true`，等上一段 TTS 结束/2s 兜底后，
   发一条只显示不念的 chatbox「听到：…」，停留 2s 再发 AI 回复；TTS 只念回复，设置页可关。
+- VRChat 角色移动：新增 `vrchat_move`（follow/walk/turn/stop/locate/scout/status），插件只把请求
+  转给本机执行层（默认 127.0.0.1:8765），不实现/不假设内存注入或视觉；执行层可替换，AI 协议不变。
 
 ### 未做
 

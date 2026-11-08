@@ -45,6 +45,19 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify({ ok: false, code: 'vrchat.osc-disabled', error: 'OSC 已关闭', hint: '设置页打开 OSC' }));
       return;
     }
+    if (req.url.endsWith('/move')) {
+      if (mode === 'ok') {
+        const input = JSON.parse(body || '{}');
+        if (input.action === 'locate') {
+          res.end(JSON.stringify({ ok: true, action: 'locate', plates: [{ name: 'Alice' }, { name: 'Bob' }] }));
+          return;
+        }
+        res.end(JSON.stringify({ ok: true, action: input.action, task_id: 'task-1', status: 'running', message: '已提交' }));
+        return;
+      }
+      res.end(JSON.stringify({ ok: false, code: 'vrchat.move-busy', error: '执行层正忙', hint: '先 action=status，必要时 stop' }));
+      return;
+    }
     if (req.url.endsWith('/status')) {
       res.end(JSON.stringify({ ok: true, active: true, pid: 42, foreground: true, sessionId: 's1', preset: 'vrchat', hotkey: { enabled: true, key: 'P' }, watcher: { running: true }, lastError: '' }));
       return;
@@ -82,7 +95,7 @@ try {
   await client.connect(transport);
   const { tools } = await client.listTools();
   const names = tools.map((tool) => tool.name).sort();
-  ok(names.join(',') === 'vrchat_observe,vrchat_say,vrchat_status', `工具面只有三个：${names.join(', ')}`);
+  ok(names.join(',') === 'vrchat_move,vrchat_observe,vrchat_say,vrchat_status', `工具面有四个：${names.join(', ')}`);
 
   const observed = await client.callTool({ name: 'vrchat_observe', arguments: { target: 'vrchat' } });
   ok(observed.isError !== true, 'observe 成功不是错误');
@@ -100,6 +113,15 @@ try {
   const sayRequest = requests.find((item) => item.url.endsWith('/speak'));
   ok(sayRequest?.method === 'POST' && JSON.parse(sayRequest.body || '{}').text === '你好', 'say 把 text 透传到 /speak');
 
+  const followed = await client.callTool({ name: 'vrchat_move', arguments: { action: 'follow', name: 'Alice' } });
+  const followedText = followed.content?.find((block) => block.type === 'text')?.text || '';
+  ok(followed.isError !== true && followedText.includes('task-1'), 'move follow 返回 task_id');
+  const moveRequest = requests.find((item) => item.url.endsWith('/move'));
+  ok(moveRequest?.method === 'POST' && JSON.parse(moveRequest.body || '{}').name === 'Alice', 'move 把昵称/动作透传到插件');
+  const located = await client.callTool({ name: 'vrchat_move', arguments: { action: 'locate' } });
+  const locatedText = located.content?.find((block) => block.type === 'text')?.text || '';
+  ok(located.isError !== true && locatedText.includes('Alice') && locatedText.includes('Bob'), 'move locate 列出名字');
+
   mode = 'fail';
   const failed = await client.callTool({ name: 'vrchat_observe', arguments: {} });
   const failText = failed.content?.find((block) => block.type === 'text')?.text || '';
@@ -109,6 +131,10 @@ try {
   const sayFailed = await client.callTool({ name: 'vrchat_say', arguments: { text: '你好' } });
   const sayFailText = sayFailed.content?.find((block) => block.type === 'text')?.text || '';
   ok(sayFailed.isError === true && sayFailText.includes('vrchat.osc-disabled') && sayFailText.includes('设置页打开 OSC'), 'say 失败把 code/hint 交给模型');
+
+  const moveFailed = await client.callTool({ name: 'vrchat_move', arguments: { action: 'stop' } });
+  const moveFailText = moveFailed.content?.find((block) => block.type === 'text')?.text || '';
+  ok(moveFailed.isError === true && moveFailText.includes('vrchat.move-busy') && moveFailText.includes('先 action=status'), 'move 失败把 code/hint 交给模型');
 
   const status = await client.callTool({ name: 'vrchat_status', arguments: {} });
   const statusText = status.content?.find((block) => block.type === 'text')?.text || '';

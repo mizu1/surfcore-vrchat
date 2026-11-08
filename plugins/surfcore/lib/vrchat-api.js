@@ -183,6 +183,16 @@ export function createVrchatApiService({ vrchat, stateDir, pluginLog = () => {} 
       return;
     }
 
+    // 角色移动/跟随：插件只转发给外部执行层，不假设内存注入/视觉方案。
+    if (req.method === 'POST' && suffix === '/move') {
+      try {
+        json(res, 200, await vrchat.moveControl(body || {}));
+      } catch (error) {
+        fail(res, 500, String(error?.code || 'vrchat.move-failed'), String(error?.message ?? error).slice(0, 300), String(error?.hint || '看 plugin.log 的 [vrchat] 日志'));
+      }
+      return;
+    }
+
     if (req.method === 'POST' && suffix === '/hotkey') {
       try {
         const result = await vrchat.hotkey(String(body.key || '').trim() || undefined);

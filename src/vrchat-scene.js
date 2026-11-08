@@ -82,6 +82,13 @@ export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
     edgePitch: '+0Hz',
     edgeProxy: '',
   }),
+  // 角色移动/跟随：插件只发 HTTP 请求，执行层（内存注入/视觉/其它）完全解耦。
+  // 默认本机 8765 的 vrchat-follow-agent；只允许回环地址，避免变成通用 SSRF。
+  move: Object.freeze({
+    enabled: true,
+    url: 'http://127.0.0.1:8765',
+    timeoutMs: 30000,
+  }),
 });
 
 function isPlainObject(value) {
@@ -132,6 +139,22 @@ export function asrHealthUrl(transcriptionsUrl) {
   }
 }
 
+/** 移动执行层只允许本机回环；换执行层只改 URL，不把插件变成 SSRF 代理。 */
+export function normalizeMoveUrl(value, fallback = DEFAULT_VRCHAT_CONFIG.move.url) {
+  const raw = value === undefined ? String(fallback ?? '') : String(value ?? '').trim();
+  if (!raw) return fallback;
+  const withScheme = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return fallback;
+    const host = parsed.hostname.toLowerCase();
+    if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host)) return fallback;
+    return parsed.origin;
+  } catch {
+    return fallback;
+  }
+}
+
 /** 配置收敛：任何脏值都只影响自己那一项，不会让整个功能起不来。 */
 export function normalizeVrchatConfig(raw = {}) {
   const source = isPlainObject(raw) ? raw : {};
@@ -141,6 +164,7 @@ export function normalizeVrchatConfig(raw = {}) {
   const ear = isPlainObject(source.ear) ? source.ear : {};
   const osc = isPlainObject(source.osc) ? source.osc : {};
   const voiceOut = isPlainObject(source.voiceOut) ? source.voiceOut : {};
+  const move = isPlainObject(source.move) ? source.move : {};
   const key = String(hotkey.key ?? DEFAULT_VRCHAT_CONFIG.hotkey.key).trim().toUpperCase();
   return {
     enabled: boolOr(source.enabled, DEFAULT_VRCHAT_CONFIG.enabled),
@@ -197,6 +221,11 @@ export function normalizeVrchatConfig(raw = {}) {
       edgeRate: String(voiceOut.edgeRate ?? DEFAULT_VRCHAT_CONFIG.voiceOut.edgeRate).trim().slice(0, 12) || DEFAULT_VRCHAT_CONFIG.voiceOut.edgeRate,
       edgePitch: String(voiceOut.edgePitch ?? DEFAULT_VRCHAT_CONFIG.voiceOut.edgePitch).trim().slice(0, 12) || DEFAULT_VRCHAT_CONFIG.voiceOut.edgePitch,
       edgeProxy: String(voiceOut.edgeProxy ?? '').trim().slice(0, 200),
+    },
+    move: {
+      enabled: boolOr(move.enabled, DEFAULT_VRCHAT_CONFIG.move.enabled),
+      url: normalizeMoveUrl(move.url, DEFAULT_VRCHAT_CONFIG.move.url),
+      timeoutMs: intIn(move.timeoutMs, DEFAULT_VRCHAT_CONFIG.move.timeoutMs, 3000, 120000),
     },
   };
 }
@@ -507,6 +536,7 @@ export function summarizeVrchatStatus({ config, state, watcher, ear, voice, sess
       startedAt: ear?.startedAt || '',
     },
     asr: { enabled: cfg.asr.enabled, url: cfg.asr.url },
+    move: { enabled: cfg.move.enabled, url: cfg.move.url },
     osc: { enabled: cfg.osc.enabled, host: cfg.osc.host, port: cfg.osc.port },
     voiceOut: {
       enabled: cfg.voiceOut.enabled,

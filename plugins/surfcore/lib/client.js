@@ -7840,6 +7840,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
       const [earMsg, setEarMsg] = useState("");
       const [voiceDevices, setVoiceDevices] = useState(null);
       const [voiceMsg, setVoiceMsg] = useState("");
+      const [moveInfo, setMoveInfo] = useState(null);
       const [err, setErr] = useState("");
       const [busy, setBusy] = useState("");
       const cfg = unified?.vrchat && typeof unified.vrchat === "object" ? unified.vrchat : {};
@@ -7849,6 +7850,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
       const ear = cfg.ear && typeof cfg.ear === "object" ? cfg.ear : {};
       const osc = cfg.osc && typeof cfg.osc === "object" ? cfg.osc : {};
       const voiceOut = cfg.voiceOut && typeof cfg.voiceOut === "object" ? cfg.voiceOut : {};
+      const move = cfg.move && typeof cfg.move === "object" ? cfg.move : {};
       const status = st ?? overview?.vrchat ?? {};
       const watcher = status.watcher && typeof status.watcher === "object" ? status.watcher : {};
       const pathOf = (path) => (Array.isArray(path) ? path : String(path).split("."));
@@ -7959,6 +7961,23 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
         method: "POST",
         body: { text: "你好，我是 SurfCore 的 VRChat 语音测试。" },
       }), "✓ 语音测试已播放");
+      const testMove = async () => {
+        setBusy("move-test");
+        setErr("");
+        setMoveInfo(null);
+        try {
+          const r = await api("/vrchat/move-test", { method: "POST", body: {} });
+          setMoveInfo(r);
+          if (r?.ok) toast?.(`✓ 移动服务正常（${r.latencyMs}ms${r.busy ? " · 正忙" : ""}）`);
+          else setErr(`${r?.error || "移动服务不可用"}${r?.code ? `（${r.code}）` : ""}${r?.hint ? `\n下一步：${r.hint}` : ""}`);
+        } catch (e) {
+          setErr(`${e.message}${e.code ? `（${e.code}）` : ""}${e.hint ? `\n下一步：${e.hint}` : ""}`);
+        } finally { setBusy(""); }
+      };
+      const stopMove = () => act("move-stop", async () => {
+        const r = await api("/vrchat/move", { method: "POST", body: { action: "stop" } });
+        return r;
+      }, "✓ 已发急停");
       useEffect(() => { void loadVoiceDevices(); }, []);
 
       const kv = (key, value) => h("div", { className: "qbw-kv", key }, h("span", null, key), h("span", null, value));
@@ -8143,6 +8162,22 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
             (voiceOut.provider || "default") === "edge"
               ? "当前是 Edge TTS（微软在线）：不读语音页的云端/本地包，云端 503 也能用；语音失败仍然只忽略。"
               : "TTS 用的是「语音」页的配置（voxd / 云端语音包）；语音模型没开或报错时，chatbox 仍然会发。"),
+          h("div", { className: "qbw-group" }, "角色移动（外部执行层）"),
+          field("启用角色移动", "插件只发 HTTP 请求，不关心执行层是内存注入还是纯视觉；AI 觉得要靠近/跟随时自己调 vrchat_move", ["move", "enabled"], { kind: "switch" }),
+          field("移动服务地址", "默认 http://127.0.0.1:8765（vrchat-follow-agent）；只允许本机回环", ["move", "url"], { kind: "text" }),
+          h("div", { className: "qbw-actions" },
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "move-test" || !!dirty, onClick: testMove, title: dirty ? "先保存再测试" : "查执行层健康状态" },
+              busy === "move-test" ? "检测中…" : "测试移动服务"),
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "move-stop" || !!dirty, onClick: stopMove, title: dirty ? "先保存再操作" : "让执行层立刻停止并松开按键" },
+              busy === "move-stop" ? "停止中…" : "急停")),
+          moveInfo
+            ? h("div", { className: moveInfo.ok ? "qbw-hint" : "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } },
+                moveInfo.ok
+                  ? `服务 ${moveInfo.url || move.url || ""} · ${moveInfo.latencyMs || 0}ms · 控制通道 ${moveInfo.control || "?"} · ${moveInfo.windowForeground ? "窗口在前台" : "窗口不在前台"} · ${moveInfo.busy ? "有任务在跑" : "空闲"}`
+                  : `${moveInfo.error || "移动服务不可用"}${moveInfo.code ? `（${moveInfo.code}）` : ""}${moveInfo.hint ? `\n下一步：${moveInfo.hint}` : ""}`)
+            : null,
+          h("div", { className: "qbw-hint", style: { marginTop: "4px" } },
+            "执行层忙（409）或窗口失焦时请求会失败，AI 会收到 code/hint；跟随时先 locate/scout 拿名字。"),
           h("div", { className: "qbw-group" }, "说话与隐私"),
           field("单条回复上限（字）", "默认 180；会念出来的场景要短", ["replyMaxChars"], { kind: "number", min: 20, max: 600, step: 10 }),
           field("主人私聊提示", "主人在 VRChat 时，QQ 主人私聊提示词带一句场景说明；群聊永远不加", ["noticeInPrivateChat"], { kind: "switch" }),

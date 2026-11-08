@@ -58,6 +58,9 @@
 - 回复前单独显示听到的话：`voiceOut.echoHeard`（默认开）+ `heardDisplayMs`（默认 2000）；
   `speak` 先等上一段 TTS 结束/上一条 chatbox +2s 兜底，发只显示不念的 chatbox「听到：…」，
   停留 2s 再发 AI 回复；TTS 只念回复，AI 上下文不变。
+- 角色移动：`vrchat.move`（enabled/url/timeoutMs，默认 127.0.0.1:8765）+ MCP `vrchat_move`
+  （follow/walk/turn/stop/locate/scout/status）；插件只做 HTTP 适配，执行层可换；follow/scout 异步，
+  409/不可达带 code+hint；只允许回环 URL；设置页测试/急停。
 - Edge TTS：`src/edge-tts.js` + `runtime/vrchat-edge-tts.py`（edge-tts → MP3 → imageio-ffmpeg → WAV）；
   `voiceOut.provider=default|edge`、edgeVoice/edgeRate/edgePitch/edgeProxy；不依赖云端密钥，
   云端 503 时兜底；设置页可选声音/语速/音调/代理。
@@ -69,11 +72,12 @@
 ```text
 node scripts/test-vrchat.mjs           # 纯逻辑/接口/preset/setup 静态契约 + OSC 编码/144 截断，全绿
 node scripts/test-vrchat-service.mjs   # 假 ctx + 真 UDP：chatbox/typing、TTS 未开启仍发 chatbox，全绿
-node scripts/test-vrchat-mcp.mjs       # 真 stdio MCP + 假插件：observe image、vrchat_say、语音失败忽略，全绿
+node scripts/test-vrchat-mcp.mjs       # 真 stdio MCP + 假插件：observe image、vrchat_say、vrchat_move（task_id/名字/409）、语音失败忽略，全绿
 node scripts/test-vrchat-asr.mjs       # 假 MOSS：WAV/PCM→上下文+prompt、空 ASR/失败均不触发 prompt、Python 耳朵 VAD selftest，全绿
+node scripts/test-vrchat-move.mjs      # 假执行层：health/walk/follow(wait=false)/locate/status/409/关闭，全绿
 node scripts/test-agent-preset-patches.mjs  # 3 个 preset + 守卫裸说明符，全绿
 node scripts/test-audit-setup.mjs      # 第 4 个 MCP 幂等/回滚，PASS
-npm run test:audit                     # 157/157 scripts passed（exit 0）
+npm run test:audit                     # 158/158 scripts passed（exit 0）
 powershell .../vrchat-capture.ps1 -Target screen  # 1920×1080 → 1280×720 ~100KB JPEG，ok:true
 python .../vrchat-ear.py --selftest    # 合成音频切句，segments 非空
 python .../vrchat-voice.py --list-output / --play test.wav --device "CABLE Input"  # 播放 ok

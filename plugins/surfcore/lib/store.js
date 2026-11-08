@@ -195,6 +195,12 @@ export const DEFAULT_UNIFIED = {
       edgePitch: '+0Hz',
       edgeProxy: '',
     },
+    // 角色移动/跟随执行层（vrchat-follow-agent）；插件只发 HTTP，不关心内部实现。
+    move: {
+      enabled: true,
+      url: 'http://127.0.0.1:8765',
+      timeoutMs: 30000,
+    },
   },
   extensions: { enabled: true, disabled: [] },
   platforms: {

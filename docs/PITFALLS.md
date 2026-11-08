@@ -4288,3 +4288,32 @@ node scripts/test-vrchat.mjs   # 6.7：TTS 未结束等待 / 上一条消息 +2s
 - 只引用最近一条 ASR；多句连发时旧句会被覆盖。
 - 「听到」会占用约 2s 的回复前时间；觉得慢可以调小 `heardDisplayMs` 或关掉。
 - 这段只显示在 chatbox，不进入 TTS；AI 上下文本来就有 ASR 全文，不会困惑。
+
+## #136（2026-11-08）角色移动：插件只做 HTTP 适配，不把执行层焊进来
+
+**现象 / 需求**
+- 执行层已有独立服务 `vrchat-follow-agent`（本机 8765）：识别名字框、跟随、走/转、侦察、急停。
+- 需要让 AI 在“觉得要移动”时自己请求；以后换内存注入/纯视觉执行层，插件和对话协议不变。
+- 反例：插件自己去按键/注入、读执行层源码、把实现细节写进 prompt——都会把两层焊死。
+
+**修法**
+- 新增 `vrchat.move` 配置（`enabled/url/timeoutMs`，默认 8765）和 `vrchat_move` MCP 工具；
+  action：`follow / walk / turn / stop / locate / scout / status`。
+- 插件 `moveControl()` 只按契约映射到 HTTP：
+  - `follow`/`scout` 用 `wait:false` 异步，返回 task_id；模型用 `status` 查，避免 MCP 长时间阻塞。
+  - `walk`→`/move`，`turn`→`/look`，`stop`→`/stop`，`locate`→`/locate`，`status`→`/status`。
+- 409 → `vrchat.move-busy` + 先 status/stop 的 hint；不可达/非 2xx/`ok:false` 都有 code+hint。
+- `normalizeMoveUrl` 只允许回环地址，非回环回退默认，避免插件变成 SSRF 代理。
+- 设置页只做健康检查/急停，不轮询执行层；preset 明确“只有确实想移动才用，不要每轮都动”。
+
+**验证**
+```text
+node scripts/test-vrchat-move.mjs  # 假执行层：health/walk/follow/locate/status/409/关闭
+node scripts/test-vrchat-mcp.mjs   # 四工具；follow task_id；locate 名字；409 code/hint
+npm run test:audit                 # 158/158
+```
+
+**残余**
+- 执行层返回字段（task_id/plates）按契约兼容读取；换实现需保持或改适配器。
+- 插件不校验“真的动了”，只保证请求送达/返回可见；执行层窗口失焦会失败。
+- 执行层无鉴权，只应监听回环；不要把它暴露到公网。

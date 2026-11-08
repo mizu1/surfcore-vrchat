@@ -1280,6 +1280,131 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     });
   }
 
+  // ── 角色移动/跟随（外部执行层，插件只发 HTTP）────────────────────────────
+  function moveUrl(pathname) {
+    return `${String(config.move.url || '').replace(/\/+$/, '')}${pathname}`;
+  }
+
+  async function callMove(pathname, { method = 'POST', body = null } = {}) {
+    const response = await fetch(moveUrl(pathname), {
+      method,
+      headers: body === null ? { accept: 'application/json' } : { accept: 'application/json', 'content-type': 'application/json' },
+      body: body === null ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(config.move.timeoutMs),
+    });
+    let data = null;
+    try { data = await response.json(); } catch {}
+    if (response.status === 409) {
+      throw codedError('vrchat.move-busy', String(data?.message || data?.error || '移动执行层正忙'), '先查 action=status，必要时 action=stop 急停，再重试');
+    }
+    if (!response.ok) {
+      throw codedError('vrchat.move-http', `移动服务 HTTP ${response.status}${data?.message ? `：${data.message}` : ''}`, '确认 8765 服务在运行、窗口在前台；看服务日志');
+    }
+    if (data?.ok === false) {
+      throw codedError(String(data.code || 'vrchat.move-failed'), String(data.message || data.error || '移动请求失败'), String(data.hint || '先 action=status 看执行层状态'));
+    }
+    return data ?? { ok: true };
+  }
+
+  async function moveControl({ action, ...rest } = {}) {
+    maybeReloadConfig();
+    if (!config.move.enabled) {
+      return { ok: false, code: 'vrchat.move-disabled', error: '角色移动已关闭', hint: '设置页 VRChat → 角色移动 打开' };
+    }
+    if (!config.move.url) {
+      return { ok: false, code: 'vrchat.move-no-url', error: '没配置移动服务地址', hint: '设置页填 http://127.0.0.1:8765' };
+    }
+    const act = String(action || '').trim().toLowerCase();
+    try {
+      let result;
+      if (act === 'status') {
+        result = await callMove('/status', { method: 'GET' });
+      } else if (act === 'locate') {
+        const maxCrops = Math.min(24, Math.max(1, Number(rest.maxCrops) || 24));
+        result = await callMove('/locate', { body: { max_crops: maxCrops } });
+      } else if (act === 'follow') {
+        const name = String(rest.name || '').trim().slice(0, 60);
+        if (!name) return { ok: false, code: 'vrchat.move-name-required', error: 'follow 需要昵称', hint: '先用 action=locate 或 scout 拿到名字，再 follow' };
+        const forever = rest.forever === true;
+        const followSeconds = forever ? 0 : Math.min(600, Math.max(1, Number(rest.followSeconds) || 20));
+        result = await callMove('/follow', {
+          body: {
+            name,
+            search_seconds: Math.min(180, Math.max(5, Number(rest.searchSeconds) || 45)),
+            follow_seconds: followSeconds,
+            forever,
+            wait: false,
+            timeout: 30,
+          },
+        });
+      } else if (act === 'scout') {
+        result = await callMove('/scout', {
+          body: {
+            points: Math.min(8, Math.max(1, Number(rest.points) || 4)),
+            sweep_steps: Math.min(16, Math.max(1, Number(rest.sweepSteps) || 8)),
+            wait: false,
+            timeout: 30,
+          },
+        });
+      } else if (act === 'stop') {
+        result = await callMove('/stop', { body: {} });
+      } else if (act === 'walk') {
+        const key = String(rest.key || 'W').trim().toUpperCase();
+        if (!['W', 'A', 'S', 'D'].includes(key)) {
+          return { ok: false, code: 'vrchat.move-bad-key', error: 'walk 的 key 只能是 W/A/S/D', hint: '例如 {action:"walk",key:"W",seconds:0.6}' };
+        }
+        result = await callMove('/move', {
+          body: {
+            key,
+            seconds: Math.min(5, Math.max(0.1, Number(rest.seconds) || 0.6)),
+          },
+        });
+      } else if (act === 'turn') {
+        const degrees = Number(rest.degrees);
+        result = await callMove('/look', {
+          body: { degrees: Number.isFinite(degrees) ? Math.min(180, Math.max(-180, degrees)) : 45 },
+        });
+      } else {
+        return { ok: false, code: 'vrchat.move-bad-action', error: `未知移动动作：${act || '（空）'}`, hint: 'action 可选 follow / walk / turn / stop / locate / scout / status' };
+      }
+      pluginLog(`[vrchat] 移动请求 ${act} → ${config.move.url}`);
+      return { ok: true, action: act, ...result };
+    } catch (error) {
+      const code = String(error?.code || 'vrchat.move-failed');
+      const message = String(error?.message ?? error).slice(0, 300);
+      const hint = String(error?.hint || '确认移动服务在 127.0.0.1:8765 运行；窗口在前台');
+      pluginLog(`[vrchat] 移动请求失败（${act}）：`, message, `｜${hint}`);
+      return { ok: false, code, error: message, hint };
+    }
+  }
+
+  async function testMove() {
+    maybeReloadConfig();
+    if (!config.move.enabled) return { ok: false, code: 'vrchat.move-disabled', error: '角色移动已关闭', hint: '设置页打开' };
+    try {
+      const startedAt = Date.now();
+      const result = await callMove('/health', { method: 'GET' });
+      return {
+        ok: true,
+        url: config.move.url,
+        latencyMs: Date.now() - startedAt,
+        status: result?.status || (result?.ok ? 'ok' : ''),
+        control: String(result?.control || ''),
+        device: String(result?.device || ''),
+        windowForeground: result?.window_foreground === true,
+        busy: result?.busy === true,
+        task: result?.task ?? null,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        code: String(error?.code || 'vrchat.move-unreachable'),
+        error: String(error?.message ?? error).slice(0, 300),
+        hint: String(error?.hint || '确认 8765 服务已启动、地址正确'),
+      };
+    }
+  }
+
   // ── 对外 ────────────────────────────────────────────────────────────────
   function disabledResult() {
     return {
@@ -1668,6 +1793,8 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     sendChatbox,
     testVoice,
     listVoiceDevices,
+    moveControl,
+    testMove,
     capture,
     hotkey: handleHotkey,
     eventsSince,

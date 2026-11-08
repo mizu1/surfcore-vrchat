@@ -99,6 +99,11 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
       "edgeRate": "+0%",
       "edgePitch": "+0Hz",
       "edgeProxy": ""
+    },
+    "move": {
+      "enabled": true,
+      "url": "http://127.0.0.1:8765",
+      "timeoutMs": 30000
     }
   }
 }
@@ -132,6 +137,9 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | `voiceOut.edgeVoice` | Edge 声音，默认 `zh-CN-XiaoxiaoNeural`；也可 `zh-CN-YunxiNeural` / `ja-JP-NanamiNeural` |
 | `voiceOut.edgeRate` / `edgePitch` | Edge 语速/音调，默认 `+0%` / `+0Hz` |
 | `voiceOut.edgeProxy` | 访问微软需要代理时填，例如 `http://127.0.0.1:7890` |
+| `move.enabled` | 是否允许 AI 请求角色移动/跟随；默认开 |
+| `move.url` | 执行层地址，默认 `http://127.0.0.1:8765`；只允许回环地址（防 SSRF） |
+| `move.timeoutMs` | 单次移动 HTTP 超时，默认 30000 |
 
 > ⚠️ **P 是“截获”而不是“旁听”**：监视器只在 VRChat 位于前台时用 Windows `RegisterHotKey` 注册 P，
 > 所以按 P 不会同时打开 VRChat 的表情菜单/其它 P 键功能；离开游戏立刻注销，其它程序里打 P 正常。
@@ -267,6 +275,41 @@ vrchat_say({ text: "要说的话" })
 - **不要在 input 前发 `/chatbox/typing true`**：那会打开聊天输入框，VRChat 在输入框打开期间会吞掉 `/chatbox/input`。正确顺序是 typing false → 300ms → input（2 参数）。
 - 默认引擎要真的出声，先到 **设置 → 语音** 开 TTS 并启动对应服务（voxd/GPT-SoVITS 或云端语音包）；
   不想折腾密钥/服务就选 **Edge TTS**。
+
+### 4.4 移动/跟随：插件只发请求，执行层解耦
+
+插件不实现移动，也不假设执行层是内存注入还是纯视觉；它只把 AI 的动作请求转给一个本机
+HTTP 执行层（默认 `http://127.0.0.1:8765`，即 `vrchat-follow-agent` 的契约）。
+
+```text
+mcp__vrchat__vrchat_move
+  → POST /dsh-surfcore/vrchat-api/move（带 token）
+  → 插件按 action 映射到执行层：
+       follow → POST /follow（wait=false，返回 task_id）
+       walk   → POST /move   {key, seconds}
+       turn   → POST /look   {degrees}
+       stop   → POST /stop
+       locate → POST /locate {max_crops}
+       scout  → POST /scout  {points, sweep_steps, wait=false}
+       status → GET  /status
+  → 插件把 {ok, code, error, hint, ...} 原样交给 AI
+```
+
+| action | 用途 | 同步/异步 |
+| --- | --- | --- |
+| `follow` | 按昵称跟随玩家（`name` 必填） | 异步，返回 `task_id`，用 `status` 查 |
+| `scout` | 自动走点位找附近可跟随的人 | 异步，返回 `task_id` |
+| `walk` | 走一步（`key` W/A/S/D，`seconds`） | 同步短动作 |
+| `turn` | 转视角（`degrees`，正=右） | 同步短动作 |
+| `stop` | 急停并松开所有按键 | 同步 |
+| `locate` | 看当前画面识别名字框，不移动 | 同步，返回 `plates` |
+| `status` | 查当前/最近任务 | 同步 |
+
+- 执行层同一时刻只跑一个任务；忙时返回 409，插件转成 `vrchat.move-busy` + “先 status/stop”提示。
+- 窗口失焦/服务没起会返回 `vrchat.move-unreachable` / `vrchat.move-http`，都带下一步。
+- **只允许本机回环 URL**：`normalizeMoveUrl` 会拒绝非 `127.0.0.1/localhost/::1`，避免插件变成 SSRF 代理。
+- 设置页 **角色移动（外部执行层）**：开关、URL、测试服务、急停；不会轮询执行层。
+- 换执行层（内存注入/视觉/其它）只改 URL 和适配映射，AI 工具与对话协议不变。
 
 ## 5. 本地接口（给仓库外的 VRChat 注入器）
 

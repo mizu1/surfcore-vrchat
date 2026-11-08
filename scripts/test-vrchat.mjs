@@ -27,6 +27,7 @@ import {
   normalizeAsrUrl,
   asrHealthUrl,
   computeHeardDelay,
+  normalizeMoveUrl,
 } from '../src/vrchat-scene.js';
 import { normalizeAsrResult, buildAsrContextBlock, pcm16ToWav } from '../src/vrchat-asr.js';
 import { encodeOscMessage, decodeOscMessage, clampChatboxText, buildChatboxMessage } from '../src/vrchat-osc.js';
@@ -53,6 +54,9 @@ console.log('## 1. 配置收敛');
   ok(defaults.voiceOut.provider === 'default' && defaults.voiceOut.edgeVoice === 'zh-CN-XiaoxiaoNeural', 'TTS 默认走语音页，Edge 声音默认晓晓');
   ok(defaults.voiceOut.echoHeard === true, '默认回复前单独显示听到的话');
   ok(defaults.voiceOut.heardDisplayMs === 2000, '「听到」默认停留 2s');
+  ok(defaults.move.enabled === true && defaults.move.url === 'http://127.0.0.1:8765', '移动执行层默认 127.0.0.1:8765');
+  ok(normalizeMoveUrl('127.0.0.1:9999') === 'http://127.0.0.1:9999', '移动地址补 http://');
+  ok(normalizeMoveUrl('http://example.com:8765') === 'http://127.0.0.1:8765', '非回环移动地址回退默认（防 SSRF）');
   ok(normalizeVrchatConfig({ voiceOut: { provider: 'edge', edgeVoice: 'zh-CN-YunxiNeural' } }).voiceOut.provider === 'edge', 'TTS 引擎可选 Edge');
   const dirty = normalizeVrchatConfig({
     enabled: 'yes',
@@ -290,6 +294,7 @@ console.log('## 8.5 设置页 VRChat 标签');
   ok(fs.existsSync(path.join(ROOT, 'src', 'edge-tts.js')), 'Edge TTS Node 客户端存在');
   ok(client.includes('Edge TTS') && client.includes('["voiceOut", "provider"]'), '设置页有 Edge TTS 选项');
   ok(client.includes('["voiceOut", "echoHeard"]'), '设置页有「回复前显示听到的话」开关');
+  ok(client.includes('["move", "url"]') && client.includes('/vrchat/move-test'), '设置页有移动执行层地址/健康检查');
   const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-vrchat.js'), 'utf8');
   ok(mcp.includes("'vrchat_say'") && mcp.includes("'/speak'"), 'MCP 有 vrchat_say → /speak');
   const preset = fs.readFileSync(path.join(ROOT, 'dsh', 'agent-presets', 'vrchat', 'agent.cordis.yml'), 'utf8');
@@ -339,6 +344,7 @@ console.log('## 10. 本地接口：令牌 / 同源 / 路由');
     say: async (text) => (text ? { ok: true, text } : { ok: false, code: 'vrchat.empty-text', error: '文本为空', hint: '传一段非空文本' }),
     hotkey: async (key) => ({ ok: true, key }),
     observe: async () => ({ ok: false, code: 'vrchat.not-foreground', error: 'VRChat 不在前台', hint: '先切回游戏' }),
+    moveControl: async (body) => ({ ok: true, action: body.action, status: 'idle' }),
     handleAudio: async ({ audio, mimeType, meta }) => ({ ok: true, bytes: audio.length, mimeType, meta }),
     reloadConfig: () => ({ enabled: true }),
     waitForEvents: async (since) => ({ events: since < 1 ? [{ id: 1, type: 'reply', text: 'hi' }] : [], cursor: 1 }),
@@ -395,6 +401,8 @@ console.log('## 10. 本地接口：令牌 / 同源 / 路由');
   ok(emptySay.res.statusCode === 400 && emptySay.data?.code === 'vrchat.empty-text' && emptySay.data?.hint, '空文本 → 400 + code + hint');
   const observed = await call({ method: 'POST', headers: jsonPost(), pathname: '/observe', body: '{}' });
   ok(observed.res.statusCode === 200 && observed.data?.ok === false && observed.data?.code === 'vrchat.not-foreground', '/observe 失败保留 code（给 MCP 转成可行动文案）');
+  const moved = await call({ method: 'POST', headers: jsonPost(), pathname: '/move', body: JSON.stringify({ action: 'status' }) });
+  ok(moved.res.statusCode === 200 && moved.data?.ok === true && moved.data?.action === 'status', '/move 透传 action 给移动适配层');
   const audioBytes = Buffer.from('RIFFxxxxWAVE');
   const audioCall = await call({
     method: 'POST',
