@@ -391,6 +391,20 @@ def run_capture(np, pyaudio, args) -> None:
             if item is None:
                 return
             pcm, duration_ms = item
+            # 人声过滤也放后台：Silero 对 15s 段要几百毫秒，不能卡住 30ms 采集循环。
+            verdict = voice_verdict(np, pcm, vad, silero, args)
+            if not verdict["ok"]:
+                emit({
+                    "type": "drop",
+                    "ms": duration_ms,
+                    "reason": verdict["reason"],
+                    "sileroRatio": verdict["sileroRatio"],
+                    "vadRatio": verdict["vadRatio"],
+                    "voiceBand": verdict["voiceBand"],
+                    "flatness": verdict["flatness"],
+                })
+                continue
+            emit({"type": "speech", "ms": duration_ms})
             started_at = time.time()
             try:
                 result = post_segment(np, pcm, args.host_file, float(args.asr_timeout))
@@ -414,23 +428,10 @@ def run_capture(np, pyaudio, args) -> None:
             duration_ms = int(len(segment) * FRAME_MS)
             if duration_ms >= args.min_ms:
                 pcm = np.concatenate(segment)
-                verdict = voice_verdict(np, pcm, vad, silero, args)
-                if not verdict["ok"]:
-                    emit({
-                        "type": "drop",
-                        "ms": duration_ms,
-                        "reason": verdict["reason"],
-                        "sileroRatio": verdict["sileroRatio"],
-                        "vadRatio": verdict["vadRatio"],
-                        "voiceBand": verdict["voiceBand"],
-                        "flatness": verdict["flatness"],
-                    })
-                else:
-                    emit({"type": "speech", "ms": duration_ms})
-                    try:
-                        post_queue.put_nowait((pcm, duration_ms))
-                    except queue.Full:
-                        emit({"type": "segment-error", "ms": duration_ms, "ok": False, "error": "发送队列满，丢弃这一段"})
+                try:
+                    post_queue.put_nowait((pcm, duration_ms))
+                except queue.Full:
+                    emit({"type": "segment-error", "ms": duration_ms, "ok": False, "error": "发送队列满，丢弃这一段"})
         segment = []
         in_speech = False
         silence_frames = 0
