@@ -66,7 +66,6 @@ export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
     host: '127.0.0.1',
     port: 9000,
     maxChars: 144,
-    notificationSound: true,
   }),
   voiceOut: Object.freeze({
     enabled: true,
@@ -176,7 +175,6 @@ export function normalizeVrchatConfig(raw = {}) {
       host: String(osc.host ?? DEFAULT_VRCHAT_CONFIG.osc.host).trim().slice(0, 120) || DEFAULT_VRCHAT_CONFIG.osc.host,
       port: intIn(osc.port, DEFAULT_VRCHAT_CONFIG.osc.port, 1, 65535),
       maxChars: intIn(osc.maxChars, DEFAULT_VRCHAT_CONFIG.osc.maxChars, 20, 144),
-      notificationSound: boolOr(osc.notificationSound, DEFAULT_VRCHAT_CONFIG.osc.notificationSound),
     },
     voiceOut: {
       enabled: boolOr(voiceOut.enabled, DEFAULT_VRCHAT_CONFIG.voiceOut.enabled),

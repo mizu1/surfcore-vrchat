@@ -190,12 +190,12 @@ console.log('## 6.6 OSC chatbox 编码');
 {
   const clipped = clampChatboxText('a'.repeat(200));
   ok(clipped.truncated === true && Array.from(clipped.text).length === 144 && clipped.text.endsWith('…'), 'chatbox 按 Unicode 码点截到 144 字');
-  const message = buildChatboxMessage('你好，VRChat', { notificationSound: true });
+  const message = buildChatboxMessage('你好，VRChat');
   const decoded = decodeOscMessage(encodeOscMessage(message.address, message.args));
-  ok(decoded.address === '/chatbox/input' && decoded.tags === 'sii', 'OSC /chatbox/input 地址与类型标签正确');
-  ok(decoded.args[0] === '你好，VRChat' && decoded.args[1] === 1 && decoded.args[2] === 1, 'OSC chatbox 文本/立即发送/提示音参数正确');
-  const typing = decodeOscMessage(encodeOscMessage('/chatbox/typing', [1]));
-  ok(typing.address === '/chatbox/typing' && typing.args[0] === 1, 'OSC /chatbox/typing 编码正确');
+  ok(decoded.address === '/chatbox/input' && decoded.tags === 'sT', 'OSC /chatbox/input 是 (string, bool) 两参数（bool 用 T）');
+  ok(decoded.args[0] === '你好，VRChat' && decoded.args[1] === true && decoded.args.length === 2, 'OSC chatbox 文本/立即发送参数正确');
+  const typing = decodeOscMessage(encodeOscMessage('/chatbox/typing', [true]));
+  ok(typing.address === '/chatbox/typing' && typing.args[0] === true, 'OSC /chatbox/typing 编码正确');
   ok(clampChatboxText('a\r\nb').text === 'a\nb', '保留换行、去掉 CR');
 }
 

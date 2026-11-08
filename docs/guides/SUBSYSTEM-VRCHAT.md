@@ -85,8 +85,7 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
       "enabled": true,
       "host": "127.0.0.1",
       "port": 9000,
-      "maxChars": 144,
-      "notificationSound": true
+      "maxChars": 144
     },
     "voiceOut": {
       "enabled": true,
@@ -224,8 +223,9 @@ with urllib.request.urlopen(req, timeout=180) as response:
 
 ```text
 vrchat_say({ text: "要说的话" })
-  ├─ OSC /chatbox/typing 1
-  ├─ OSC /chatbox/input [text, 1, 1]  → VRChat 聊天框（最多 144 字，超出截断）
+  ├─ OSC /chatbox/typing false（先关输入框；输入框打开时 VRChat 会吞掉 input）
+  ├─ 等 300ms
+  ├─ OSC /chatbox/input [text, true]（官方 wiki 的 2 参数；最多 144 字，超出截断）
   └─ 同步（并行）调 SurfCore 的 TTS：
        socialV2.voice.tts（voxd 8765 / 云端 8767）→ WAV
        → runtime/vrchat-voice.py → pyaudiowpatch 播放到 CABLE Input
@@ -240,6 +240,7 @@ vrchat_say({ text: "要说的话" })
   3. 不需要把系统默认播放改成 CABLE；TTS 直接写到 CABLE Input，正常耳机/扬声器仍走原设备。
 - 设置页 **OSC / 聊天框与语音** 可以改 OSC 地址/端口、测试聊天框、选播放设备、测试语音。
 - `chatbox/input` 是 UDP，没有回执；“测试聊天框”显示“已发送”只代表包发出去了，是否显示取决于 VRChat 是否开了 OSC。
+- **不要在 input 前发 `/chatbox/typing true`**：那会打开聊天输入框，VRChat 在输入框打开期间会吞掉 `/chatbox/input`。正确顺序是 typing false → 300ms → input（2 参数）。
 - 要真的出声，先到 **设置 → 语音** 开 TTS 并启动对应服务（voxd/GPT-SoVITS 或云端语音包）；没配就只发 chatbox。
 
 ## 5. 本地接口（给仓库外的 VRChat 注入器）

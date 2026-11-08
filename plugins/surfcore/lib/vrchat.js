@@ -1062,15 +1062,15 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     if (!tracker.snapshot().active) {
       return { ok: false, code: 'vrchat.not-running', error: 'VRChat 没在运行', hint: '启动游戏后再发 chatbox' };
     }
-    const message = buildChatboxMessage(text, {
-      maxChars: config.osc.maxChars,
-      notificationSound: config.osc.notificationSound,
-    });
+    const message = buildChatboxMessage(text, { maxChars: config.osc.maxChars });
     if (!message.text) {
       return { ok: false, code: 'vrchat.chatbox-empty', error: '要发的话是空的', hint: '传一段非空文本' };
     }
-    // typing 只是装饰，失败不阻断真正的输入。
-    try { await sendOscPacket(encodeOscMessage(buildTypingMessage(true).address, buildTypingMessage(true).args)); } catch {}
+    // 关键：先关掉 chatbox 输入框。VRChat 在输入框打开时会吞掉 /chatbox/input；
+    // 不要先发 typing true（那正是打开输入框的包）。真机验证：typing false → 300ms → input 才显示。
+    const typingOff = buildTypingMessage(false);
+    try { await sendOscPacket(encodeOscMessage(typingOff.address, typingOff.args)); } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 300));
     try {
       const sent = await sendOscPacket(encodeOscMessage(message.address, message.args));
       pluginLog(`[vrchat] OSC 已发 chatbox：${message.text.slice(0, 60)}${message.truncated ? '…' : ''}`);

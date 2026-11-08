@@ -181,7 +181,6 @@ export const DEFAULT_UNIFIED = {
       host: '127.0.0.1',
       port: 9000,
       maxChars: 144,
-      notificationSound: true,
     },
     voiceOut: {
       enabled: true,

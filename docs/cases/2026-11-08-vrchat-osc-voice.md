@@ -16,8 +16,9 @@
   → POST /dsh-surfcore/vrchat-api/speak {text}（host.json token）
   → plugins/surfcore/lib/vrchat.js speak()
       ├─ sendChatbox(text)
-      │    ├─ UDP /chatbox/typing 1
-      │    └─ UDP /chatbox/input [text,1,1]  → 127.0.0.1:9000
+      │    ├─ UDP /chatbox/typing false（先关输入框）
+      │    ├─ 等 300ms
+      │    └─ UDP /chatbox/input [text, true] → 127.0.0.1:9000
       └─ playVoice(text)（并行，失败忽略）
            ├─ socialV2.voice.tts → voxd /v1/speak/file → WAV（内容寻址缓存）
            └─ runtime/vrchat-voice.py → pyaudiowpatch → CABLE Input（虚拟麦克风播放端）
@@ -28,10 +29,14 @@
 ### OSC 编码
 
 - 不引第三方 `osc` 包：OSC 1.0 字符串/整数编码很小，`src/vrchat-osc.js` 自己实现，可离线单测。
-- `chatbox/input` 参数是 `(string, int sendImmediately, int notificationSound)`；VRChat 文档里的 bool 用 int 0/1。
+- `/chatbox/input` 是官方 wiki 的 **2 参数** `(string, bool sendImmediately)`；bool 用 OSC 的 `T/F`，不是 `i + int32`。
+  真机验证：2 参数 + `sendImmediately=true` 能显示中英文；第三个提示音参数不是所有版本都吃，已去掉。
+- **必须先发 `/chatbox/typing false` 并等 300ms，再发 input**。不要在 input 前发 typing true：
+  那会打开聊天输入框，VRChat 在输入框打开期间会吞掉 `/chatbox/input`（真机复现：只弹空输入框、文字不显示）。
 - 文本按 **Unicode 码点** 截到 144，超出加 `…`；不是 UTF-8 字节数（中文 144 字仍是 144）。
+  wiki 写“必须 ASCII”，但真机中文可以显示；仍保留 UTF-8 编码。
 - UDP 无回执：发送成功只代表包离开本机；VRChat 必须开 OSC（默认 9000），否则静默丢弃。
-- chatbox 之前发 `/chatbox/typing`，失败不阻断输入。
+- chatbox 之前先发 `/chatbox/typing false` 关闭输入框，失败不阻断输入；等 300ms 再发 input。
 
 ### 语音输出
 

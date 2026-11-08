@@ -103,8 +103,10 @@ try {
   }).filter(Boolean);
   const input = decoded.find((msg) => msg.address === '/chatbox/input');
   ok(chatbox.ok === true && chatbox.text === '你好，VRChat', 'sendChatbox 返回 ok 与截断后文本');
-  ok(input?.args?.[0] === '你好，VRChat' && input.args[1] === 1, 'UDP 收到 /chatbox/input 与文本');
-  ok(decoded.some((msg) => msg.address === '/chatbox/typing' && msg.args[0] === 1), '发送前先发 /chatbox/typing');
+  ok(input?.args?.[0] === '你好，VRChat' && input.args[1] === true && input.args.length === 2, 'UDP 收到 /chatbox/input 与文本（2 参数，bool=T）');
+  const typingPackets = decoded.filter((msg) => msg.address === '/chatbox/typing');
+  ok(typingPackets.length >= 1 && typingPackets.every((msg) => msg.args[0] === false), '发送前先发 /chatbox/typing false 关闭输入框');
+  ok(!typingPackets.some((msg) => msg.args[0] === true), '不再发 typing true（打开输入框会吞掉 input）');
 
   const spoken = await svc.speak({ text: '这句话只发 chatbox' });
   await new Promise((resolve) => setTimeout(resolve, 80));

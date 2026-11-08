@@ -2,7 +2,7 @@
  * VRChat OSC 的最小编码器（纯逻辑，可离线单测）。
  *
  * 只做两个地址：
- *   /chatbox/input  (string text, int sendImmediately, int playNotificationSound)
+ *   /chatbox/input  (string text, bool sendImmediately)
  *   /chatbox/typing (int typing)
  *
  * VRChat 的 chatbox 上限 144 个字符（按 Unicode 码点算），超出自己截断并加省略号；
@@ -36,8 +36,9 @@ export function encodeOscMessage(address, args = []) {
       tags.push('s');
       parts.push(encodeOscString(arg));
     } else if (typeof arg === 'boolean') {
-      tags.push('i');
-      parts.push(encodeOscInt(arg ? 1 : 0));
+      // OSC 1.0 bool 是 T/F，**不带参数体**；VRChat 的 chatbox bool 按这个解析。
+      // 之前写成 i + 4 字节 1，VRChat 会打开输入框但读不到文本。
+      tags.push(arg ? 'T' : 'F');
     } else {
       tags.push('i');
       parts.push(encodeOscInt(arg));
@@ -58,17 +59,19 @@ export function clampChatboxText(text, maxChars = 144) {
   return { text: `${chars.slice(0, Math.max(1, limit - 1)).join('')}…`, truncated: true, chars: chars.length };
 }
 
-export function buildChatboxMessage(text, { maxChars = 144, notificationSound = true } = {}) {
+// VRChat 当前 wiki 只写 (string, bool) 两个参数；第三个提示音参数不是所有版本都吃，
+// 而且 2 参数是刚在真游戏里验证过能显示的组合。
+export function buildChatboxMessage(text, { maxChars = 144 } = {}) {
   const clipped = clampChatboxText(text, maxChars);
   return {
     address: '/chatbox/input',
-    args: [clipped.text, 1, notificationSound ? 1 : 0],
+    args: [clipped.text, true],
     ...clipped,
   };
 }
 
 export function buildTypingMessage(on) {
-  return { address: '/chatbox/typing', args: [on ? 1 : 0] };
+  return { address: '/chatbox/typing', args: [on === true] };
 }
 
 /** 测试/诊断用：解出 address、tags、字符串与整数。 */
@@ -96,6 +99,10 @@ export function decodeOscMessage(buffer) {
       if (offset + 4 > buf.length) throw new Error('OSC float 越界');
       args.push(buf.readFloatBE(offset));
       offset += 4;
+    } else if (tag === 'T') {
+      args.push(true);
+    } else if (tag === 'F') {
+      args.push(false);
     } else {
       throw new Error(`不支持的 OSC tag: ${tag}`);
     }

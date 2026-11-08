@@ -8086,7 +8086,6 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
               onChange: (e) => setV(["osc", "host"], e.target.value),
             })),
           field("OSC 端口", "VRChat 默认 9000", ["osc", "port"], { kind: "number", min: 1, max: 65535 }),
-          field("发送提示音", "chatbox 输入时 VRChat 本地提示音；不影响别人", ["osc", "notificationSound"], { kind: "switch" }),
           h("div", { className: "qbw-actions" },
             h(Btn, { kind: "qbw-btn2", disabled: busy === "chatbox-test" || !!dirty, onClick: testChatbox, title: dirty ? "先保存再测试" : "发一条测试消息到 chatbox" },
               busy === "chatbox-test" ? "发送中…" : "测试聊天框")),
