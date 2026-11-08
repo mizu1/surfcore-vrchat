@@ -77,7 +77,7 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
       "device": "",
       "thresholdDb": -38,
       "silenceMs": 700,
-      "minSpeechMs": 400,
+      "minSpeechMs": 2000,
       "maxSegmentMs": 15000,
       "python": ""
     },
@@ -125,6 +125,7 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | `ear.device` | Loopback 设备 index；空 = 默认扬声器。设置页可枚举选择 |
 | `ear.thresholdDb` | 语音阈值（dBFS），默认 -38；背景音乐大就调高 |
 | `ear.silenceMs` | 句尾静音多久算一句结束，默认 700 |
+| `ear.minSpeechMs` | 最短语音，默认/最低 2000；**小于 2 秒的片段直接丢弃**，不送 ASR、不触发 AI |
 | `ear.maxSegmentMs` | 单段最长，默认 15000，超过强制切段送 ASR |
 | `ear.python` | 自定义 python.exe 路径；空 = 自动找 PATH 里的 python |
 | `osc.port` | VRChat OSC 端口，默认 9000 |
@@ -238,6 +239,8 @@ with urllib.request.urlopen(req, timeout=180) as response:
 - **系统 Loopback 会听到所有应用**：玩 VRChat 时把音乐/浏览器静音，或把 VRChat 音频单独送到一个设备再选它。
 - 当前采集端只做**能量 VAD 切句**（不区分人声/音乐）；**人声/非人声过滤在推理端做**，
   这里不再内置 Silero/频谱过滤（2026-11-08 用户决定，避免重复维护和 20MB 依赖）。
+- **短于 2 秒的片段直接丢弃**：`ear.minSpeechMs` 默认/最低 2000；不够 2 秒不 POST `/asr`，
+  不进 ASR、不触发模型（2026-11-09 用户要求，过滤短促噪声/半句话）。
 - 背景音乐/游戏音效可能被能量 VAD 当成语音；用 `thresholdDb` 调高（如 -30）、`silenceMs` 调大减少切碎，
   或把音乐/浏览器静音。
 

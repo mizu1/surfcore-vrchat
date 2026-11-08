@@ -17,7 +17,7 @@
 扬声器（VRChat 人声 + 系统声音）
   → pyaudiowpatch WASAPI Loopback（默认扬声器；可在设置页选设备）
   → 48k/2ch → 16k 单声道 PCM16，30ms 帧
-  → 能量 VAD：自适应噪声底 + 阈值 + 700ms 静音收尾 + 15s 强制切段
+  → 能量 VAD：自适应噪声底 + 阈值 + 700ms 静音收尾 + 15s 强制切段 + **最短 2s**
   → 后台线程 POST /dsh-surfcore/vrchat-api/asr?sampleRate=16000&channels=1
   → MOSS 返回 segments/speakers → 上下文 + 截图 → 当前 DSH 会话
 ```
@@ -52,7 +52,7 @@ VRChat → **耳朵（听游戏里的人说话）**：
 
 - 启用耳朵；
 - 监听设备（自动/默认扬声器，或枚举出的某个 Loopback）；
-- 阈值 dBFS、句尾静音、单段最长；
+- 阈值 dBFS、句尾静音、单段最长、最短语音（默认/最低 2000ms，短于 2 秒直接丢弃）；
 - 刷新设备、安装耳朵依赖、重启耳朵；
 - 状态：设备、已识别段数、最近错误。
 

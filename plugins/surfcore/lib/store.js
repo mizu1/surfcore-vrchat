@@ -171,7 +171,7 @@ export const DEFAULT_UNIFIED = {
       device: '',
       thresholdDb: -38,
       silenceMs: 700,
-      minSpeechMs: 400,
+      minSpeechMs: 2000,
       maxSegmentMs: 15000,
       python: '',
     },

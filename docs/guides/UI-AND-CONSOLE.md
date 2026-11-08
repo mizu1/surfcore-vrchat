@@ -268,7 +268,7 @@ VRChat 的**人设与说话规则不在这里**：它们在 `dsh/agent-presets/v
 | 同上 | 测试截图（内嵌预览）、开新对话（force attach）、重启监视器、打开截图目录 | 按钮 | `POST /vrchat/observe`、`/vrchat/attach`、`/vrchat/restart-watcher`、`/vrchat/open-shots` |
 | **接入设置** | 启用接入、自动检测（均带「重启」badge）；P 热键开关/单字符键/节流；截图目标/宽度/格式/质量/是否要求前台；回复上限；主人私聊提示；只读显示 preset | switch/text/number/select | 写 `unified.vrchat.*`，随底部保存；`enabled`/`autoDetect` 重启 DSH 生效，热键 key 改完点「重启监视器」，其余 5 秒内热生效 |
 | **语音识别（MOSS ASR）** | 启用语音识别、ASR 地址、超时、收到语音自动截图；**测试 ASR 连接**（只读 `/health`，显示 model/backend/延迟） | switch/text/number + 按钮 | `unified.vrchat.asr.*`；`POST /vrchat/asr-test`；外部音频入口 `/dsh-surfcore/vrchat-api/asr` |
-| **耳朵（听游戏里的人说话）** | 启用、监听设备（Loopback 下拉）、阈值 dBFS、句尾静音、单段最长；刷新设备/安装依赖/重启耳朵 | switch/select/number + 按钮 | `unified.vrchat.ear.*`；`GET /vrchat/ear-devices`、`POST /vrchat/ear-install`、`/vrchat/ear-restart` |
+| **耳朵（听游戏里的人说话）** | 启用、监听设备（Loopback 下拉）、阈值 dBFS、句尾静音、单段最长、**最短语音（默认/最低 2 秒）**；刷新设备/安装依赖/重启耳朵 | switch/select/number + 按钮 | `unified.vrchat.ear.*`；`GET /vrchat/ear-devices`、`POST /vrchat/ear-install`、`/vrchat/ear-restart` |
 | **OSC / 聊天框与语音** | 启用 OSC、地址、端口（9000）、测试聊天框；启用虚拟麦克风语音、TTS 引擎（插件默认/Edge）、Edge 声音/语速/音调/代理、**回复前显示听到的话 + 停留时间**、播放设备（CABLE Input）、音量、测试语音 | switch/text/number/select + 按钮 | `unified.vrchat.osc.*` / `voiceOut.*`；`POST /vrchat/chatbox-test`、`/vrchat/voice-test`、`GET /vrchat/voice-devices`；MCP `vrchat_say` |
 | **角色移动（外部执行层）** | 启用角色移动、移动服务地址（默认 127.0.0.1:8765）、测试移动服务（`/health`）、急停（`/stop`） | switch/text + 按钮 | `unified.vrchat.move.*`；`POST /vrchat/move-test`、`/vrchat/move`；MCP `vrchat_move` |
 

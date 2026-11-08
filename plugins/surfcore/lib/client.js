@@ -8084,6 +8084,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
             "系统 Loopback 会听到所有应用的声音；玩 VRChat 时把音乐/浏览器静音，或把 VRChat 的声音单独送到一个设备再选它。"),
           field("语音阈值（dBFS）", "默认 -38；背景音乐大就调高（如 -30），麦/游戏声音小就调低（如 -45）", ["ear", "thresholdDb"], { kind: "number", min: -80, max: -10, step: 1 }),
           field("句尾静音（毫秒）", "默认 700；游戏里停顿短可调小，噪声多可调大", ["ear", "silenceMs"], { kind: "number", min: 200, max: 5000, step: 100 }),
+          field("最短语音（毫秒）", "最低 2000；小于 2 秒的片段直接丢弃，不送 ASR、不触发 AI", ["ear", "minSpeechMs"], { kind: "number", min: 2000, max: 5000, step: 100 }),
           field("单段最长（毫秒）", "默认 15000；超过会强制切段送 ASR", ["ear", "maxSegmentMs"], { kind: "number", min: 1000, max: 60000, step: 1000 }),
           h("div", { className: "qbw-actions" },
             h(Btn, { kind: "qbw-btn2", disabled: busy === "ear-devices", onClick: loadEarDevices }, busy === "ear-devices" ? "枚举中…" : "刷新设备"),

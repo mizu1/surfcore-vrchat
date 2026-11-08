@@ -398,10 +398,12 @@ def main() -> int:
     parser.add_argument("--selftest", action="store_true")
     parser.add_argument("--threshold-db", type=float, default=-38.0)
     parser.add_argument("--silence-ms", type=float, default=700.0)
-    parser.add_argument("--min-ms", type=float, default=400.0)
+    parser.add_argument("--min-ms", type=float, default=2000.0)
     parser.add_argument("--max-ms", type=float, default=15000.0)
     parser.add_argument("--asr-timeout", type=float, default=180.0)
     args = parser.parse_args()
+    # 2 秒以内的短音不送 ASR：插件层也 clamp，这里兜底，避免旧配置/手动参数绕过。
+    args.min_ms = max(2000.0, float(args.min_ms))
 
     add_vendor(args.vendor)
     np = load_numpy()

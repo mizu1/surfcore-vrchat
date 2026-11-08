@@ -48,8 +48,10 @@
 - ASR 空结果（无 text/segments）返回 `skipped:"empty-asr"`，不触发模型回合；推理端过滤后不再每段空音频烧 token。
 - ASR 失败也完全静默：只返回 code/hint、写 state/日志，不再投“没听清”prompt。
 - 耳朵：`runtime/vrchat-ear.py`（pyaudiowpatch WASAPI Loopback + 能量 VAD + 后台 POST 队列）；
-  `vrchat.ear` 配置；VRChat 进程存在时自动启动、退出即停；设置页设备枚举/阈值/静音/最长段、
+  `vrchat.ear` 配置；VRChat 进程存在时自动启动、退出即停；设置页设备枚举/阈值/静音/最长段/最短语音、
   安装依赖、重启耳朵；不需要麦克风，听的是扬声器输出。
+- 耳朵最短语音默认/最低 2000ms（`ear.minSpeechMs`）；短于 2 秒的段直接丢弃，不 POST ASR、不触发模型；
+  Python 采集端也 clamp，旧配置无法绕过。
 - 附带修复：云端语音包 `voices/` 缺失时音色 ID 静默没落盘，导致填了 AppID/AccessKey 仍提示“没配置”；
   `src/voice-packs.js` 保存时自动补 `voices/age12-cloud/voice.json`，启动错误列出缺哪个字段；
   `test-voice-cloud-credentials.mjs` 增加删 voices 目录的回归。

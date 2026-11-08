@@ -34,6 +34,8 @@
   发一条只显示不念的 chatbox「听到：…」，停留 2s 再发 AI 回复；TTS 只念回复，设置页可关。
 - VRChat 角色移动：新增 `vrchat_move`（follow/walk/turn/stop/locate/scout/status），插件只把请求
   转给本机执行层（默认 127.0.0.1:8765），不实现/不假设内存注入或视觉；执行层可替换，AI 协议不变。
+- 耳朵最短语音提高到 2 秒：`ear.minSpeechMs` 默认/最低 2000，短于 2 秒的片段直接丢弃，
+  不 POST ASR、不触发模型；Python 采集端也 clamp，旧配置无法绕过。
 
 ### 未做
 
