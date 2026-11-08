@@ -269,7 +269,7 @@ VRChat 的**人设与说话规则不在这里**：它们在 `dsh/agent-presets/v
 | **接入设置** | 启用接入、自动检测（均带「重启」badge）；P 热键开关/单字符键/节流；截图目标/宽度/格式/质量/是否要求前台；回复上限；主人私聊提示；只读显示 preset | switch/text/number/select | 写 `unified.vrchat.*`，随底部保存；`enabled`/`autoDetect` 重启 DSH 生效，热键 key 改完点「重启监视器」，其余 5 秒内热生效 |
 | **语音识别（MOSS ASR）** | 启用语音识别、ASR 地址、超时、收到语音自动截图；**测试 ASR 连接**（只读 `/health`，显示 model/backend/延迟） | switch/text/number + 按钮 | `unified.vrchat.asr.*`；`POST /vrchat/asr-test`；外部音频入口 `/dsh-surfcore/vrchat-api/asr` |
 | **耳朵（听游戏里的人说话）** | 启用、监听设备（Loopback 下拉）、阈值 dBFS、句尾静音、单段最长；刷新设备/安装依赖/重启耳朵 | switch/select/number + 按钮 | `unified.vrchat.ear.*`；`GET /vrchat/ear-devices`、`POST /vrchat/ear-install`、`/vrchat/ear-restart` |
-| **OSC / 聊天框与语音** | 启用 OSC、地址、端口（9000）、测试聊天框；启用虚拟麦克风语音、TTS 引擎（插件默认/Edge）、Edge 声音/语速/音调/代理、**回复时带上听到的话**、播放设备（CABLE Input）、音量、测试语音 | switch/text/number/select + 按钮 | `unified.vrchat.osc.*` / `voiceOut.*`；`POST /vrchat/chatbox-test`、`/vrchat/voice-test`、`GET /vrchat/voice-devices`；MCP `vrchat_say` |
+| **OSC / 聊天框与语音** | 启用 OSC、地址、端口（9000）、测试聊天框；启用虚拟麦克风语音、TTS 引擎（插件默认/Edge）、Edge 声音/语速/音调/代理、**回复前显示听到的话 + 停留时间**、播放设备（CABLE Input）、音量、测试语音 | switch/text/number/select + 按钮 | `unified.vrchat.osc.*` / `voiceOut.*`；`POST /vrchat/chatbox-test`、`/vrchat/voice-test`、`GET /vrchat/voice-devices`；MCP `vrchat_say` |
 
 > 失败路径：截图失败由 `POST /vrchat/observe` 返回 `{ok:false, code, error, hint}`，页面红字展示，不吞成 console。
 > 需要令牌的外部注入器界面仍用 `/dsh-surfcore/vrchat-api/*`，与本页 API 是两套（前者无 DSH 会话 Cookie）。

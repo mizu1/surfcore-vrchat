@@ -55,8 +55,9 @@
 - 说话：`src/vrchat-osc.js`（OSC chatbox 编码/144 截断）；`vrchat.osc` + `vrchat.voiceOut` 配置；
   `/dsh-surfcore/vrchat-api/speak`；MCP `vrchat_say`；`runtime/vrchat-voice.py` 把 TTS WAV
   播放到 CABLE Input；语音失败 `ignored:true`，chatbox 不受影响；设置页测试聊天框/语音。
-- 回复带上听到的话：`voiceOut.echoHeard`（默认开）；`composeHeardReply` 把最近 ASR 文本作为
-  「听到：…」前缀加到 chatbox/TTS（144/120 字内），180 秒有效，模型已引用时不重复。
+- 回复前单独显示听到的话：`voiceOut.echoHeard`（默认开）+ `heardDisplayMs`（默认 2000）；
+  `speak` 先等上一段 TTS 结束/上一条 chatbox +2s 兜底，发只显示不念的 chatbox「听到：…」，
+  停留 2s 再发 AI 回复；TTS 只念回复，AI 上下文不变。
 - Edge TTS：`src/edge-tts.js` + `runtime/vrchat-edge-tts.py`（edge-tts → MP3 → imageio-ffmpeg → WAV）；
   `voiceOut.provider=default|edge`、edgeVoice/edgeRate/edgePitch/edgeProxy；不依赖云端密钥，
   云端 503 时兜底；设置页可选声音/语速/音调/代理。

@@ -72,8 +72,9 @@ export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
     device: 'CABLE Input',
     volume: 1,
     maxChars: 120,
-    // 把最近一条 ASR 文本作为「听到：…」前缀加到回复里，避免思考久后别人不知道在接哪句。
+    // 回复前单独显示「听到：…」（不念出来）；固定内容只给对方看，AI 上下文本来就有。
     echoHeard: true,
+    heardDisplayMs: 2000,
     // default = 设置 → 语音 的 TTS（本地/云端包）；edge = 微软 Edge 在线 TTS（免费、无密钥）
     provider: 'default',
     edgeVoice: 'zh-CN-XiaoxiaoNeural',
@@ -190,6 +191,7 @@ export function normalizeVrchatConfig(raw = {}) {
       volume: Number.isFinite(Number(voiceOut.volume)) ? Math.min(2, Math.max(0.1, Number(voiceOut.volume))) : DEFAULT_VRCHAT_CONFIG.voiceOut.volume,
       maxChars: intIn(voiceOut.maxChars, DEFAULT_VRCHAT_CONFIG.voiceOut.maxChars, 20, 300),
       echoHeard: boolOr(voiceOut.echoHeard, DEFAULT_VRCHAT_CONFIG.voiceOut.echoHeard),
+      heardDisplayMs: intIn(voiceOut.heardDisplayMs, DEFAULT_VRCHAT_CONFIG.voiceOut.heardDisplayMs, 0, 5000),
       provider: strIn(voiceOut.provider, DEFAULT_VRCHAT_CONFIG.voiceOut.provider, ['default', 'edge']),
       edgeVoice: String(voiceOut.edgeVoice ?? DEFAULT_VRCHAT_CONFIG.voiceOut.edgeVoice).trim().slice(0, 80) || DEFAULT_VRCHAT_CONFIG.voiceOut.edgeVoice,
       edgeRate: String(voiceOut.edgeRate ?? DEFAULT_VRCHAT_CONFIG.voiceOut.edgeRate).trim().slice(0, 12) || DEFAULT_VRCHAT_CONFIG.voiceOut.edgeRate,
@@ -462,6 +464,20 @@ export function shouldAcceptHotkey(lastAt, now, minGapMs = DEFAULT_VRCHAT_CONFIG
   return !previous || now - previous >= gap;
 }
 
+/**
+ * 「听到：…」播报要等上一段 TTS 结束；如果 TTS 结束时间未知，就按上一条消息 +2s 兜底。
+ * 返回 0 表示不用等。
+ */
+export function computeHeardDelay({ now = Date.now(), ttsBusyUntil = 0, lastChatboxAt = 0, fallbackMs = 2000, maxWaitMs = 15000 } = {}) {
+  const nowMs = Number(now) || Date.now();
+  const busy = Number(ttsBusyUntil) || 0;
+  if (busy > nowMs) return Math.min(maxWaitMs, Math.max(0, busy - nowMs));
+  const last = Number(lastChatboxAt) || 0;
+  const fallback = Math.max(0, Number(fallbackMs) || 2000);
+  if (last && nowMs - last < fallback) return Math.min(maxWaitMs, fallback - (nowMs - last));
+  return 0;
+}
+
 /** 给 /status 用的稳定摘要（不暴露脚本内部细节，但失败能看见）。 */
 export function summarizeVrchatStatus({ config, state, watcher, ear, voice, sessionId, lastError, outbox }) {
   const cfg = normalizeVrchatConfig(config);
@@ -498,6 +514,7 @@ export function summarizeVrchatStatus({ config, state, watcher, ear, voice, sess
       provider: cfg.voiceOut.provider,
       edgeVoice: cfg.voiceOut.edgeVoice,
       echoHeard: cfg.voiceOut.echoHeard,
+      heardDisplayMs: cfg.voiceOut.heardDisplayMs,
       lastError: String(voice?.lastError || ''),
       lastAt: voice?.lastAt || '',
       lastDevice: String(voice?.lastDevice || ''),

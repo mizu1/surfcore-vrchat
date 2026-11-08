@@ -59,19 +59,21 @@ VRChat 侧 VAD「一句话结束」+ 该段音频
 画面已经变了。截图失败不阻断转写：上下文里写“这次没截到（code），不要编造画面”，模型可以再调
 `vrchat_observe`。
 
-### 3.5 回复带上听到的话
+### 3.5 回复前单独显示听到的话
 
-`handleAudio` 把非空 ASR 文本记到 `pendingHeard`；下一次 `vrchat_say` 时，`speak` 用
-`composeHeardReply` 生成：
+`handleAudio` 把非空 ASR 文本记到 `pendingHeard`；下一次 `vrchat_say` 时，`speak` 先把这段
+**单独发 chatbox**（不念），再发 AI 回复：
 
 ```text
-听到：<最近一条 ASR>
-<AI 的回复>
+[chatbox] 听到：<最近一条 ASR>      ← 等上一段 TTS 结束 + 停留 2s；只显示，不进 TTS
+[chatbox + TTS] <AI 的回复>         ← 这才是 AI 说的话
 ```
 
-- 同时用于 chatbox（144 字）和 TTS（120 字），优先保留回复，超出截断。
-- 180 秒内有效；chatbox 发送成功后清掉，避免下一条无关回复还引用旧话。
-- 模型自己已经用“听到/你说/你刚才说”开头时不重复。
+- 等待：`computeHeardDelay` 优先等上一段 TTS 的预计结束；如果结束时间未知，
+  按上一条 chatbox +2s 兜底；最多等 15s。
+- 停留：`voiceOut.heardDisplayMs`（默认 2000ms），避免「听到」一闪而过。
+- 只作用于 chatbox，不进入 `playVoice`；AI 上下文本来就有 ASR，不会因此困惑。
+- 180 秒内有效；回复 chatbox 成功后清掉，避免下一条无关回复引用旧话。
 - 设置页 `voiceOut.echoHeard` 可关；默认开。
 
 ### 4. 失败可见

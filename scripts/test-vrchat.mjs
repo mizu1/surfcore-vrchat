@@ -26,9 +26,10 @@ import {
   summarizeVrchatStatus,
   normalizeAsrUrl,
   asrHealthUrl,
+  computeHeardDelay,
 } from '../src/vrchat-scene.js';
 import { normalizeAsrResult, buildAsrContextBlock, pcm16ToWav } from '../src/vrchat-asr.js';
-import { encodeOscMessage, decodeOscMessage, clampChatboxText, buildChatboxMessage, composeHeardReply } from '../src/vrchat-osc.js';
+import { encodeOscMessage, decodeOscMessage, clampChatboxText, buildChatboxMessage } from '../src/vrchat-osc.js';
 import { createVrchatApiService } from '../plugins/surfcore/lib/vrchat-api.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -50,7 +51,8 @@ console.log('## 1. 配置收敛');
   ok(defaults.osc.enabled === true && defaults.osc.port === 9000, 'OSC 默认开启、端口 9000');
   ok(defaults.voiceOut.enabled === true && defaults.voiceOut.device === 'CABLE Input', '语音默认播放到 CABLE Input');
   ok(defaults.voiceOut.provider === 'default' && defaults.voiceOut.edgeVoice === 'zh-CN-XiaoxiaoNeural', 'TTS 默认走语音页，Edge 声音默认晓晓');
-  ok(defaults.voiceOut.echoHeard === true, '默认回复时带上听到的话');
+  ok(defaults.voiceOut.echoHeard === true, '默认回复前单独显示听到的话');
+  ok(defaults.voiceOut.heardDisplayMs === 2000, '「听到」默认停留 2s');
   ok(normalizeVrchatConfig({ voiceOut: { provider: 'edge', edgeVoice: 'zh-CN-YunxiNeural' } }).voiceOut.provider === 'edge', 'TTS 引擎可选 Edge');
   const dirty = normalizeVrchatConfig({
     enabled: 'yes',
@@ -202,15 +204,13 @@ console.log('## 6.6 OSC chatbox 编码');
   ok(clampChatboxText('a\r\nb').text === 'a\nb', '保留换行、去掉 CR');
 }
 
-console.log('## 6.7 回复带上听到的话');
+console.log('## 6.7 听到播报时序');
 {
-  const quoted = composeHeardReply('好，我在。', '你刚才说：测试语音。', 144);
-  ok(quoted.quoted === true && quoted.text.startsWith('听到：') && quoted.text.includes('好，我在。'), '回复前加「听到：…」');
-  ok(Array.from(quoted.text).length <= 144, '加前缀后仍不超过 chatbox 144');
-  const empty = composeHeardReply('好', '', 144);
-  ok(empty.quoted === false && empty.text === '好', '没有听到内容时原样回复');
-  const long = composeHeardReply('回'.repeat(200), '听'.repeat(200), 120);
-  ok(Array.from(long.text).length <= 120 && long.quoted === true, '长回复/长听到内容按 120 字截断');
+  const now = 100000;
+  ok(computeHeardDelay({ now, ttsBusyUntil: now + 5000, lastChatboxAt: now - 1000 }) === 5000, '上一段 TTS 没结束 → 等到结束');
+  ok(computeHeardDelay({ now, ttsBusyUntil: 0, lastChatboxAt: now - 1000 }) === 1000, 'TTS 未知 → 上一条消息后补 2s');
+  ok(computeHeardDelay({ now, ttsBusyUntil: 0, lastChatboxAt: 0 }) === 0, '没有上一段 → 不等待');
+  ok(computeHeardDelay({ now, ttsBusyUntil: now + 99999, lastChatboxAt: 0, maxWaitMs: 15000 }) === 15000, '等待有 15s 上限');
 }
 
 console.log('## 7. 状态摘要');
@@ -289,7 +289,7 @@ console.log('## 8.5 设置页 VRChat 标签');
   ok(fs.existsSync(path.join(ROOT, 'plugins', 'surfcore', 'runtime', 'vrchat-edge-tts.py')), 'Edge TTS Python helper 存在');
   ok(fs.existsSync(path.join(ROOT, 'src', 'edge-tts.js')), 'Edge TTS Node 客户端存在');
   ok(client.includes('Edge TTS') && client.includes('["voiceOut", "provider"]'), '设置页有 Edge TTS 选项');
-  ok(client.includes('["voiceOut", "echoHeard"]'), '设置页有「回复时带上听到的话」开关');
+  ok(client.includes('["voiceOut", "echoHeard"]'), '设置页有「回复前显示听到的话」开关');
   const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-vrchat.js'), 'utf8');
   ok(mcp.includes("'vrchat_say'") && mcp.includes("'/speak'"), 'MCP 有 vrchat_say → /speak');
   const preset = fs.readFileSync(path.join(ROOT, 'dsh', 'agent-presets', 'vrchat', 'agent.cordis.yml'), 'utf8');

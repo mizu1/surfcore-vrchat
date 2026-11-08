@@ -42,6 +42,7 @@ import {
   shouldAcceptHotkey,
   summarizeVrchatStatus,
   asrHealthUrl,
+  computeHeardDelay,
 } from '../../../src/vrchat-scene.js';
 import { readUnified, writeJsonAtomic } from './store.js';
 import { resolvePersonaFile } from './persona.js';
@@ -50,7 +51,7 @@ import { readCurrentCharacter, readPersonaLayerText } from '../../../src/charact
 import { buildPersonaIdentity, personaNameFromCard } from '../../../src/persona-identity.js';
 import { synthesizeToFile } from '../../../src/voice-tts.js';
 import { synthesizeEdgeToFile } from '../../../src/edge-tts.js';
-import { buildChatboxMessage, buildTypingMessage, encodeOscMessage, composeHeardReply } from '../../../src/vrchat-osc.js';
+import { buildChatboxMessage, buildTypingMessage, encodeOscMessage } from '../../../src/vrchat-osc.js';
 import { PLUGIN_ROOT } from './paths.js';
 
 const RUNTIME_DIR = path.join(PLUGIN_ROOT, 'runtime');
@@ -156,8 +157,10 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   let earStderr = '';
   const voiceDir = path.join(root, 'voice');
   let voiceState = { lastError: '', lastAt: '', lastDevice: '', lastMs: 0 };
-  // 最近一条 ASR 文本：AI 思考慢，回复时自动加「听到：…」前缀。
+  // 最近一条 ASR 文本：AI 思考慢，回复前单独显示「听到：…」。
   let pendingHeard = null;
+  let ttsBusyUntil = 0;
+  let lastChatboxAt = 0;
   let heartbeatTimer = null;
   let hostTimer = null;
   let disposed = false;
@@ -1081,6 +1084,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     try {
       const sent = await sendOscPacket(encodeOscMessage(message.address, message.args));
       pluginLog(`[vrchat] OSC 已发 chatbox：${message.text.slice(0, 60)}${message.truncated ? '…' : ''}`);
+      lastChatboxAt = Date.now();
       return { ok: true, text: message.text, truncated: message.truncated, chars: message.chars, bytes: sent.bytes };
     } catch (error) {
       const code = String(error?.code || 'vrchat.osc-send-failed');
@@ -1174,7 +1178,15 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
           outDir: voiceDir,
         });
       }
-      const played = await runVoicePlayback(synth.path);
+      const startedAt = Date.now();
+      // 上一段 TTS 大概什么时候结束；下一段「听到：…」要等它。
+      ttsBusyUntil = Math.max(ttsBusyUntil, startedAt + (Number(synth.durationMs) || 2000) + 150);
+      let played;
+      try {
+        played = await runVoicePlayback(synth.path);
+      } finally {
+        ttsBusyUntil = Math.max(ttsBusyUntil, Date.now() + 100);
+      }
       voiceState = { lastError: '', lastAt: nowIso(), lastDevice: played.device, lastMs: played.ms };
       pluginLog(`[vrchat] ${provider === 'edge' ? 'Edge ' : ''}语音已播放：${spoken.slice(0, 40)}…（${played.device || '未知设备'}，${played.ms}ms）`);
       return {
@@ -1194,31 +1206,49 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     }
   }
 
+  /** 回复前单独显示「听到：…」：只发 chatbox，不念；等上一段 TTS 结束/2s 兜底，再停留一下。 */
+  async function announceHeard(heardText) {
+    const message = `听到：${String(heardText || '').trim()}`;
+    if (message === '听到：') return { ok: false, code: 'vrchat.heard-empty', error: '没有可显示的听到内容' };
+    const waitedMs = computeHeardDelay({
+      now: Date.now(),
+      ttsBusyUntil,
+      lastChatboxAt,
+      fallbackMs: 2000,
+      maxWaitMs: 15000,
+    });
+    if (waitedMs > 0) {
+      pluginLog(`[vrchat] 「听到」等待上一段 TTS/消息 ${Math.round(waitedMs)}ms`);
+      await new Promise((resolve) => setTimeout(resolve, waitedMs));
+    }
+    const sent = await sendChatbox(message);
+    if (!sent.ok) return { ...sent, waitedMs, heldMs: 0 };
+    const heldMs = Math.min(5000, Math.max(0, Number(config.voiceOut.heardDisplayMs) || 0));
+    if (heldMs > 0) await new Promise((resolve) => setTimeout(resolve, heldMs));
+    return { ...sent, waitedMs, heldMs };
+  }
+
   async function speak({ text } = {}) {
     maybeReloadConfig();
     if (!config.enabled) return disabledResult();
     const say = String(text ?? '').trim();
     if (!say) return { ok: false, code: 'vrchat.empty-text', error: '要发的话是空的', hint: '传一段非空文本' };
-    let chatText = say;
-    let voiceText = say;
-    let heardQuoted = false;
+    let heardShown = false;
+    let heardText = '';
     const heard = config.voiceOut.echoHeard !== false ? pendingHeard : null;
-    // 模型自己已经用“听到/你说”开头就不重复；否则自动把最近 ASR 文本放到回复前。
-    if (heard && Date.now() - Number(heard.at || 0) <= 180000 && !/^(听到|你说|你刚才说)[：:]/.test(say)) {
-      const chat = composeHeardReply(say, heard.text, config.osc.maxChars || 144);
-      const voice = composeHeardReply(say, heard.text, config.voiceOut.maxChars || 120);
-      if (chat.quoted) {
-        chatText = chat.text;
-        voiceText = voice.text;
-        heardQuoted = true;
-      }
+    if (heard && Date.now() - Number(heard.at || 0) <= 180000 && String(heard.text || '').trim()) {
+      heardText = String(heard.text).trim();
+      const display = await announceHeard(heardText);
+      heardShown = display.ok === true;
+      if (heardShown) pendingHeard = null;
+      if (!heardShown) pluginLog('[vrchat] 「听到」显示失败（不阻断回复）：', display.error || display.code || '未知');
     }
-    const [chatbox, voice] = await Promise.all([sendChatbox(chatText), playVoice(voiceText)]);
+    const [chatbox, voice] = await Promise.all([sendChatbox(say), playVoice(say)]);
     if (chatbox.ok === true) pendingHeard = null;
     if (chatbox.ok !== true) {
-      return { ok: false, code: chatbox.code, error: chatbox.error, hint: chatbox.hint, chatbox, voice, heardQuoted };
+      return { ok: false, code: chatbox.code, error: chatbox.error, hint: chatbox.hint, chatbox, voice, heardShown, heardText };
     }
-    return { ok: true, text: say, chatbox, voice, heardQuoted };
+    return { ok: true, text: say, chatbox, voice, heardShown, heardText };
   }
 
   async function testVoice(text = '你好，我是 SurfCore 的 VRChat 语音测试。') {
