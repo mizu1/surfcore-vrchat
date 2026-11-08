@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "version": "0.8.9",
   "source": "git:HEAD",
-  "generatedAt": "2026-11-08T13:10:23.162Z",
+  "generatedAt": "2026-11-08T13:12:56.590Z",
   "files": {
     ".gitignore": "d9e82590cbbd60ac76a76b9af90150aac6322a265d3f23dba48cf79ee055bcb2",
     ".npmrc": "a093bb2fed59d699b7f9a62a5203cc196054c624e9c39c6d908c9e7db5dd2464",
@@ -21,7 +21,7 @@
     "docs/OPTIMIZATION-BACKLOG.md": "c6321602be25d188cb3aabddacad58211b89bd956ae207aca4183f5356f27560",
     "docs/PITFALLS.md": "e3842d9f82b672cb16ca1d25f62549380f0e6de2ee621d2b7b665e43f00a007b",
     "docs/README.md": "f78ed947ff318e297fe17bcfd196fe1d5982706ab102ee8ad86f4a7cfcee19dc",
-    "docs/RELEASE-QUEUE.md": "8358bf182b4d209ef8fb2267e4cb4681e6f740777d0a289a3dc9aa0004d2d294",
+    "docs/RELEASE-QUEUE.md": "f0273b1e655b80aac7b1080182357f21922cc746caa805e06acb0dd6e830957c",
     "docs/RELEASE.md": "9381b15535aa16c7b95dfe43fd7465dfa9c95cb2a56a6bb9245b23b7d3be26cb",
     "docs/RISK_REGISTER.md": "79587e248eb1dc904392e3bacd044eed636f018109aec82c6df5bf3f73af066f",
     "docs/ROADMAP.md": "593f8b8b9627c230c83ff6caa66afe830cc5dcde92042ed89b312e99b1ed791f",
