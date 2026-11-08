@@ -179,6 +179,9 @@ try {
     const p = (list.packs || []).find((x) => x.id === 'voice-cloud');
     ok(p?.needsCloudConfig === true, 'list() 报 needsCloudConfig=true（UI 要指路）');
   }
+  // 真机事故：云端包 zip 里没有 voices/ 目录，旧 cloudConfig 只写 config.toml，
+  // 不写 voice.json → 填了音色 ID 也永远 configured=false。这里删掉 voices 复现。
+  await fsp.rm(path.join(cloudDir, 'voices'), { recursive: true, force: true });
   await assert.rejects(() => vp2.start('voice-cloud'), /云端包还没填密钥/);
   ok(true, '没填密钥时 start() 拒绝启动，并给出要填哪三项');
   {
@@ -186,6 +189,10 @@ try {
     const list = await vp2.list();
     const p = (list.packs || []).find((x) => x.id === 'voice-cloud');
     ok(p?.needsCloudConfig === false, '填完三项后 needsCloudConfig 变 false');
+    const v = JSON.parse(await fsp.readFile(path.join(cloudDir, 'voices', 'age12-cloud', 'voice.json'), 'utf8'));
+    ok(v.speaker === 'S_test' && v.engine === 'cloud', 'voices 目录缺失时会自动补 age12-cloud/voice.json');
+    const conf = await vp2.readCloudConfig('voice-cloud');
+    ok(conf.configured === true && conf.speaker === 'S_test', 'readCloudConfig 回读已保存的音色 ID');
   }
   if (process.platform === 'win32') {
     // 凭据齐了才会走到"Python 环境没装好"这一步：证明前面的闸只拦凭据。

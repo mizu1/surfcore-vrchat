@@ -21,6 +21,8 @@
   能量 VAD 切句后自动走 MOSS ASR；设置页可选设备、阈值、静音、最长段，安装依赖/重启监听；
   只在游戏进程存在时启动，退出即停。
 - 耳朵人声过滤已回退（2026-11-08）：采集端不内置 Silero/频谱过滤，人声/非人声由推理端处理。
+- 修复云端语音包：`voices/` 目录缺失时音色 ID 静默没落盘，导致填了 AppID/AccessKey 仍提示“没配置”；
+  现在保存会自动补 `voices/age12-cloud/voice.json`，启动报错会指出缺哪个字段。
 - 新增 VRChat「说话」：OSC chatbox（默认 9000）+ MCP `vrchat_say`；同一句话同时用
   SurfCore TTS 播放到 CABLE Input（虚拟麦克风），语音失败自动忽略，chatbox 不受影响。
 

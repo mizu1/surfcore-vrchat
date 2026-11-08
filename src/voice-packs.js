@@ -930,7 +930,12 @@ async function install(id, { force = false, mirror = '', jobs = 0 } = {}) {
     if (id === 'voice-cloud') {
       const conf = await readCloudConfig(id).catch(() => null);
       if (!conf || !conf.configured) {
-        throw new Error('云端包还没填密钥：先在设置页「云端包：密钥与音色」填 AppID / Access Key / 音色 ID，再启动');
+        const missing = [
+          !conf?.hasAppId ? 'AppID' : '',
+          !conf?.hasAccessKey ? 'Access Key' : '',
+          !conf?.speaker ? '音色 ID' : '',
+        ].filter(Boolean).join(' / ') || 'AppID / Access Key / 音色 ID';
+        throw new Error(`云端包还没填密钥：缺 ${missing}。先在设置页「云端包：密钥与音色」填好并保存，再启动`);
       }
     }
     // Python 环境缺失时直接给可操作的提示，别让用户看着"启动超时"猜。
@@ -1133,14 +1138,24 @@ async function install(id, { force = false, mirror = '', jobs = 0 } = {}) {
     if (body.resource) set('cloud_resource', body.resource);
     await fsp.writeFile(file, text, 'utf8');
     if (body.speaker) {
+      // 云端包安装后可能没有 voices/ 目录（zip 不带空目录），旧代码因此只写了
+      // config.toml、没写 voice.json → readCloudConfig 永远 configured=false，
+      // 设置页一直提示“没填密钥”。这里补目录/默认音色，保证 speaker 真能落盘。
       const vdir = path.join(dir, 'voices');
-      const first = (await fsp.readdir(vdir).catch(() => [])).find((x) => x.startsWith('age12'));
-      if (first) {
-        const vf = path.join(vdir, first, 'voice.json');
-        const v = JSON.parse(await fsp.readFile(vf, 'utf8').catch(() => '{}'));
-        v.speaker = String(body.speaker);
-        await fsp.writeFile(vf, JSON.stringify(v, null, 2) + '\n', 'utf8');
+      await fsp.mkdir(vdir, { recursive: true });
+      let first = (await fsp.readdir(vdir).catch(() => [])).find((x) => x.startsWith('age12'));
+      if (!first) {
+        first = 'age12-cloud';
+        await fsp.mkdir(path.join(vdir, first), { recursive: true });
       }
+      const vf = path.join(vdir, first, 'voice.json');
+      let v = {};
+      try { v = JSON.parse(await fsp.readFile(vf, 'utf8')); } catch {}
+      v.speaker = String(body.speaker);
+      if (!v.engine) v.engine = 'cloud';
+      if (!v.desc) v.desc = '火山声音复刻';
+      if (v.strict === undefined) v.strict = true;
+      await fsp.writeFile(vf, `${JSON.stringify(v, null, 2)}\n`, 'utf8');
     }
     return { ok: true, file };
   }
@@ -1205,6 +1220,7 @@ async function install(id, { force = false, mirror = '', jobs = 0 } = {}) {
     return {
       ok: true,
       appId,
+      hasAppId: !!appId,
       hasAccessKey: !!accessKey,
       accessKeyMasked: accessKey ? accessKey.slice(0, 4) + '****' + accessKey.slice(-4) : '',
       speaker,

@@ -45,6 +45,9 @@
 - 耳朵：`runtime/vrchat-ear.py`（pyaudiowpatch WASAPI Loopback + 能量 VAD + 后台 POST 队列）；
   `vrchat.ear` 配置；VRChat 进程存在时自动启动、退出即停；设置页设备枚举/阈值/静音/最长段、
   安装依赖、重启耳朵；不需要麦克风，听的是扬声器输出。
+- 附带修复：云端语音包 `voices/` 缺失时音色 ID 静默没落盘，导致填了 AppID/AccessKey 仍提示“没配置”；
+  `src/voice-packs.js` 保存时自动补 `voices/age12-cloud/voice.json`，启动错误列出缺哪个字段；
+  `test-voice-cloud-credentials.mjs` 增加删 voices 目录的回归。
 - 说话：`src/vrchat-osc.js`（OSC chatbox 编码/144 截断）；`vrchat.osc` + `vrchat.voiceOut` 配置；
   `/dsh-surfcore/vrchat-api/speak`；MCP `vrchat_say`；`runtime/vrchat-voice.py` 把 TTS WAV
   播放到 CABLE Input；语音失败 `ignored:true`，chatbox 不受影响；设置页测试聊天框/语音。

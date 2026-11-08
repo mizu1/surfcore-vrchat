@@ -4179,3 +4179,30 @@ Get-NetUDPEndpoint -LocalPort 9000    # 应看到 VRChat PID
 **不要再做**
 - 不要在这个仓库重新加 Silero/onnxruntime 过滤：过滤在推理端；
   采集端只负责“按句切出来”，否则两边重复、阈值互相打架。
+
+## #132（2026-11-08）云端包填了密钥仍说“没配置”：speaker 被静默丢掉
+
+**现象**
+- 设置页填了 AppID / Access Key / 音色 ID，重开表单音色 ID 还是空；启动报“云端包还没填密钥”。
+- AppID/AccessKey 在 config.toml 里明明有。
+
+**根因**
+- `cloudConfig()` 写 speaker 时只找 `voices/age12*/voice.json`；目录不存在就 `if (first)` 跳过，**不创建、不报错**。
+- 实际安装的云端包没有 `voices/`（zip 不带空目录），所以 speaker 永远写不进去。
+- `readCloudConfig()` 的 `configured` 要求 speaker，而 speaker 只能从 voice.json 读 → 永远 false。
+- `start()` 只给“没填密钥”的笼统错误，掩盖了“只缺 speaker”。
+
+**修法**
+- 保存 speaker 前 `mkdir voices/`；没有 `age12*` 就创建 `voices/age12-cloud/voice.json`，
+  写 `{speaker, engine:"cloud", strict:true}`；已有则只更新 speaker。
+- `start()` 报错列出缺的字段（AppID / Access Key / 音色 ID）。
+- speaker 只存 voice.json，不往 config.toml 塞第二份，避免读哪份的歧义。
+- 回归：`test-voice-cloud-credentials.mjs` 删掉 voices 目录后保存，断言自动补 voice.json 且 configured=true。
+
+**用户恢复**
+- 重启 DSH，重新填一次音色 ID 并保存（旧值没落盘，恢复不了）；AppID/AccessKey 不用重填。
+
+**教训**
+- **“保存成功”必须能被读回**：UI 保存后要 read 回显；这次 read 显示空就是信号。
+- **可选目录不能假设存在**：zip/解压/空目录都会让 `readdir` 失败；创建型写入要 mkdir。
+- **错误文案要区分缺哪个字段**，否则用户会反复重填已经存在的密钥。
