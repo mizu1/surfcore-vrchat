@@ -1456,13 +1456,8 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       const hint = String(error?.hint || '检查 MOSS 服务与设置页地址');
       lastError = `${message}${hint ? `｜${hint}` : ''}`;
       setState({ lastError });
-      pluginLog('[vrchat] 语音识别失败：', lastError);
-      try {
-        await sendPromptNow({
-          reason: 'voice',
-          text: `刚刚收到一段 VRChat 语音，但语音识别失败了（${code}）。不要编造内容；如果主人在等你回应，先说没听清、请再说一遍。`,
-        });
-      } catch {}
+      pluginLog('[vrchat] 语音识别失败（不触发模型，仅记日志/状态）：', lastError);
+      // 失败也完全静默：不 sendPromptNow，避免每段识别失败都叫醒 AI 烧 token。
       return { ok: false, code, error: message, hint };
     }
 

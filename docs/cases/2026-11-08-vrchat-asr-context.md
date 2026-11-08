@@ -63,7 +63,7 @@ VRChat 侧 VAD「一句话结束」+ 该段音频
 
 | 失败 | 调用方看到 | 模型看到 |
 | --- | --- | --- |
-| ASR 连不上/超时/500 | `{ok:false, code, error, hint}` | 一轮“语音识别失败，不要编造；先说没听清”的 prompt |
+| ASR 连不上/超时/500 | `{ok:false, code, error, hint}`（`state.lastError`/plugin.log 可见） | **不投递**（完全静默，不叫醒模型、不烧 token） |
 | ASR 返回空（无 text/segments） | `{ok:true, skipped:'empty-asr'}` | **不投递**（不叫醒模型、不烧 token） |
 | 音频为空/太大/类型不支持 | 400/413/415 + code | 不投递 |
 | VRChat 没运行 | `vrchat.not-running` | 不投递 |

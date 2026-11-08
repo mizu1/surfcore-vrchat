@@ -146,14 +146,13 @@ try {
   ok(pcmSent?.contentType === 'audio/wav' && pcmSent.body.toString('ascii', 0, 4) === 'RIFF', 'PCM 被包成 WAV 再发');
   ok(pcmSent?.body.length === 44 + 640, 'WAV 头 + 原始 PCM 长度正确');
 
-  console.log('## 4. ASR 失败：返回 code/hint，并让模型说没听清');
+  console.log('## 4. ASR 失败：返回 code/hint，完全静默');
   mode = 'error';
   prompts.length = 0;
   const failed = await svc.handleAudio({ audio: wav, mimeType: 'audio/wav', meta: {} });
   ok(failed.ok === false && failed.code === 'vrchat.asr-http', 'ASR 500 → code=vrchat.asr-http');
   ok(String(failed.hint || '').length > 0, '失败带下一步 hint');
-  ok(prompts.length === 1 && prompts[0].content[0].text.includes('语音识别失败'), '失败时投递一轮“没听清”的上下文');
-  ok(prompts[0].content[0].text.includes('不要编造'), '失败提示明确禁止编造');
+  ok(prompts.length === 0, '失败不投递 prompt（不叫醒模型）');
 
   console.log('## 5. 关闭 ASR：不请求服务');
   fs.writeFileSync(path.join(tmp, 'surfcore', 'config.json'), JSON.stringify({

@@ -29,6 +29,7 @@
   （免费、无需密钥，可选晓晓/云希/晓伊/七海/Aria、语速/音调/代理）；云端 503 时可兜底。
 - ASR 返回空（无 text/segments）不再触发模型回合，返回 `skipped:"empty-asr"`；
   推理端过滤非人声后不会每段空音频都叫醒 AI 烧 token。
+- ASR 失败也完全静默：只返回 code/hint、写 `state.lastError` 和日志，不再投“没听清”prompt。
 
 ### 未做
 

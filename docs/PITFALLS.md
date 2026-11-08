@@ -4262,4 +4262,5 @@ node scripts/test-vrchat-asr.mjs
 
 **注意**
 - 空结果不触发模型，但截图仍可能已经按下快门（与转写并行）；目前只丢弃，不重复使用。
-- 如果希望 ASR 失败也不叫醒模型，需要另加开关；当前失败仍会投“没听清”prompt。
+- 2026-11-08 17:30 更新：ASR **失败**也已改为完全静默（不投“没听清”prompt）；
+  只保留 `{ok:false, code, error, hint}`、`state.lastError` 和 plugin.log。

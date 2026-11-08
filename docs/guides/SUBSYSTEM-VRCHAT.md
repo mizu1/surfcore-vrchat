@@ -184,7 +184,7 @@ curl -X POST "$BASE/dsh-surfcore/vrchat-api/asr?sampleRate=16000&channels=1&spea
 - 可选查询参数：`speaker`（声纹名）、`isTarget=1`（是否主人）、`confidence`（声纹相似度）。
 - 返回 `{ok, sessionId, transcription:{text,segments,speakers}, latencyMs, shot, shotError}`。
 - `S01/S02` 只在本次音频内有效；prompt 里明确提醒模型“ASR 可能有错、编号不代表真实身份”。
-- ASR 失败/超时会返回 `code+hint`，同时给模型一轮“没听清”的上下文（不编造）。
+- ASR 失败/超时：返回 `code+hint` 并写 `state.lastError`/plugin.log，但**完全静默**，不投 prompt、不叫醒模型。
 - ASR 成功但没有 `text`/`segments`（推理端过滤、静音、坏段）→ 返回 `skipped:"empty-asr"`，**不触发模型回合**，不烧 token。
 - 设置页 **VRChat → 语音识别** 可以填地址、测试 `/health`、开关自动截图。
 
