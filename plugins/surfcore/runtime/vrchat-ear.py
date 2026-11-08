@@ -267,6 +267,7 @@ def run_capture(np, pyaudio, args) -> None:
                     "ok": bool(result.get("ok", True)),
                     "latencyMs": int((time.time() - started_at) * 1000),
                     "sessionId": result.get("sessionId"),
+                    "skipped": result.get("skipped") or "",
                 })
             except Exception as exc:  # noqa: BLE001
                 emit({"type": "segment-error", "ms": duration_ms, "ok": False, "error": str(exc)[:300]})

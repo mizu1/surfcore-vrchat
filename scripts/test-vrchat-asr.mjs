@@ -41,6 +41,10 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify({ error: 'model not loaded' }));
       return;
     }
+    if (mode === 'empty') {
+      res.end(JSON.stringify({ text: '', segments: [], speakers: [], duration: 2 }));
+      return;
+    }
     res.end(JSON.stringify({
       text: '各位好，今天的会议主要讨论路线图。技术团队这边有个风险。',
       segments: [
@@ -122,6 +126,14 @@ try {
   }
   ok(!text.includes('【画面】'), 'autoScreenshot=false 时不提画面');
   ok(prompts[0].content.length === 1, 'autoScreenshot=false 时不带图片块');
+
+  console.log('## 2.5 ASR 返回空：不触发模型回合');
+  mode = 'empty';
+  prompts.length = 0;
+  const empty = await svc.handleAudio({ audio: wav, mimeType: 'audio/wav', meta: {} });
+  ok(empty.ok === true && empty.skipped === 'empty-asr', '空 ASR 返回 ok + skipped=empty-asr');
+  ok(prompts.length === 0, '空 ASR 不投递 prompt（不叫醒模型）');
+  mode = 'ok';
 
   console.log('## 3. PCM 输入：自动包 WAV');
   const pcmRequest = await svc.handleAudio({

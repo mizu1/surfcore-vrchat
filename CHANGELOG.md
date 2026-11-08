@@ -27,6 +27,8 @@
   SurfCore TTS 播放到 CABLE Input（虚拟麦克风），语音失败自动忽略，chatbox 不受影响。
 - VRChat 语音输出新增 **Edge TTS** 选项：`voiceOut.provider=edge` 时直接走微软在线语音
   （免费、无需密钥，可选晓晓/云希/晓伊/七海/Aria、语速/音调/代理）；云端 503 时可兜底。
+- ASR 返回空（无 text/segments）不再触发模型回合，返回 `skipped:"empty-asr"`；
+  推理端过滤非人声后不会每段空音频都叫醒 AI 烧 token。
 
 ### 未做
 

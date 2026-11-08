@@ -4239,3 +4239,27 @@ service.testVoice('你好，这是 VRChat Edge TTS 端到端测试。')
 - Edge 依赖微软在线服务，偶发 401/503；按“忽略”处理，chatbox 仍在。
 - 首次使用需要 `python -m pip install edge-tts imageio-ffmpeg`；没装时测试语音会指出缺依赖。
 - Edge 只影响 VRChat 的 `voiceOut`；如果想让 QQ/桌宠也用 Edge，要另改全局 `socialV2.voice.tts.route`（本次未做）。
+
+## #134（2026-11-08）ASR 空结果也会触发模型：推理端过滤后每段空音频都烧 token
+
+**现象**
+- 推理端过滤非人声后，MOSS 常返回 `{text:"",segments:[]}`；
+- 旧 `handleAudio` 不检查内容，照样 `buildAsrContextBlock()`（写“没有识别出可用的文字”）并 `sendPromptNow`；
+- 结果每段空音频都叫醒 AI 一轮，既烧 token 又可能让 AI 对空气说话。
+
+**修法**
+- `handleAudio` 在 ASR 成功后先判断 `text.trim()` 与 `segments.length`；
+  两者都空 → 返回 `{ok:true, skipped:"empty-asr"}`，**不 sendPromptNow**，不截图等待。
+- 耳朵 helper 把 `/asr` 返回的 `skipped` 带进 `segment` 事件；插件日志写“空 ASR 跳过”，
+  不增加“已识别 N 段”计数。
+- ASR **失败**仍然投一轮“没听清”（失败可见），与空结果区分。
+
+**验证**
+```text
+node scripts/test-vrchat-asr.mjs
+# 2.5 ASR 返回空：ok + skipped=empty-asr；prompts.length === 0
+```
+
+**注意**
+- 空结果不触发模型，但截图仍可能已经按下快门（与转写并行）；目前只丢弃，不重复使用。
+- 如果希望 ASR 失败也不叫醒模型，需要另加开关；当前失败仍会投“没听清”prompt。

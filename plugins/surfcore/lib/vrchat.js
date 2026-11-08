@@ -877,6 +877,10 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       return;
     }
     if (event.type === 'segment') {
+      if (event.skipped) {
+        pluginLog(`[vrchat] 耳朵空 ASR 跳过：${event.ms}ms（不触发模型）`);
+        return;
+      }
       ear = { ...ear, segments: ear.segments + 1 };
       pluginLog(`[vrchat] 耳朵已送 ASR：${event.ms}ms / ${event.bytes} bytes${event.ok === false ? '（失败）' : ''}`);
       return;
@@ -1462,6 +1466,27 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       return { ok: false, code, error: message, hint };
     }
 
+    const transcription = {
+      text: asr.result.text,
+      segments: asr.result.segments,
+      speakers: asr.result.speakers,
+    };
+    // ASR 没识别出文字（推理端过滤/静音/坏段）：不叫醒模型，避免每段空音频都烧一轮 token。
+    const hasText = Boolean(String(asr.result.text || '').trim());
+    const hasSegments = Array.isArray(asr.result.segments) && asr.result.segments.length > 0;
+    if (!hasText && !hasSegments) {
+      pluginLog(`[vrchat] ASR 无文字（${asr.latencyMs}ms），跳过本轮，不触发模型`);
+      return {
+        ok: true,
+        skipped: 'empty-asr',
+        sessionId,
+        transcription,
+        latencyMs: asr.latencyMs,
+        shot: null,
+        shotError: null,
+      };
+    }
+
     let text = buildAsrContextBlock(asr.result, {
       speaker: meta.speaker,
       isTarget: meta.isTarget === true,
@@ -1491,11 +1516,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       return {
         ok: true,
         sessionId: sent.sessionId,
-        transcription: {
-          text: asr.result.text,
-          segments: asr.result.segments,
-          speakers: asr.result.speakers,
-        },
+        transcription,
         latencyMs: asr.latencyMs,
         shot: shot ? { width: shot.width, height: shot.height, bytes: shot.bytes } : null,
         shotError,
