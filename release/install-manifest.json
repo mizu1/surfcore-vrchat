@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "version": "0.8.9",
   "source": "git:HEAD",
-  "generatedAt": "2026-11-08T00:48:31.169Z",
+  "generatedAt": "2026-11-08T00:51:22.924Z",
   "files": {
     ".gitignore": "d9e82590cbbd60ac76a76b9af90150aac6322a265d3f23dba48cf79ee055bcb2",
     ".npmrc": "a093bb2fed59d699b7f9a62a5203cc196054c624e9c39c6d908c9e7db5dd2464",
@@ -282,7 +282,7 @@
     "plugins/surfcore/lib/billing.js": "0ae83db55c213fa7dc1208cd80bea4d1fac3e16b47b18c4eea4a097c18fcf819",
     "plugins/surfcore/lib/bridge.js": "f3288b9e9611b561535ca7f230e0f8b42ba307a62864e13b8298eecf81e7c692",
     "plugins/surfcore/lib/characters.js": "25f0d20a51c92201bfe828d455268dc2e8228193726c27305a8bf9e7f1adde9b",
-    "plugins/surfcore/lib/client.js": "79ea39982a8aece6b80e2883375fab3c6e2de19398712ae9ed59dc6d50bf9c19",
+    "plugins/surfcore/lib/client.js": "ec497abd34c7885970e01dae635ae4ae56813a816e360cd99dfa9019badee725",
     "plugins/surfcore/lib/compat-rules.js": "b7d0a94a716b6a9edcf0d05c7b595527a2aa6d5232aa3d0785f186018d69cd0f",
     "plugins/surfcore/lib/compat.js": "6ec7a650a674d7e12ea0a3ddd99f1e4db10392797342bf0497531f3335f39afa",
     "plugins/surfcore/lib/doctor.js": "c3aa9667eadd172bdfccfff2c69db500dd95055612d5dc487c76a9ed7841f26e",
