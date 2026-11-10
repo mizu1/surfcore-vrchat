@@ -4344,3 +4344,37 @@ python plugins/surfcore/runtime/vrchat-ear.py --selftest
   要更严格可把 `minSpeechMs` 调到 2500。
 - 已运行的耳朵进程不会自动换阈值；改完点“重启耳朵”。
 - 低于 2 秒段直接丢弃，不保留“太短”事件；状态里看不到这些段，属预期。
+
+## #138（2026-11-10）ASR 解耦：别在菜单/prompt 里写死 MOSS，说话人标签要可关
+
+**现象 / 需求**
+- 设置页和 prompt 把 ASR 写成 `MOSS-Transcribe-Diarize`，换 Whisper/其它接口时看起来“必须用 MOSS”。
+- 但有说话人分离的接口才返回 `speakers`/`segments[].speaker`；单路 ASR 不该被 prompt 假设“有几个人”。
+
+**修法**
+- 设置页改成「语音识别（ASR）」：地址只要求**完整转写端点**；只填 origin 才补
+  `/v1/audio/transcriptions`；`/health` 可选（404/405 提示直接转写，不阻塞）。
+- 代码/hint 统一说“ASR 服务”，不再给 `python server.py --port 8099` 这类实现命令。
+- 新增 `asr.diarization`（默认 true）：
+  - true：读 `speakers`/`segments[].speaker`，prompt 才提 S01/S02 临时编号；
+  - false：忽略说话人字段，按 `text` 整段，prompt 明确“没有说话人分离，不要假设是谁说的”；
+  - 即使 true，接口没返回标签也自动按单路处理。
+- `buildAsrContextBlock` 按 `diarization` + 实际标签分支，不再无条件写死“S01/S02”和“MOSS”。
+- 返回体加 `diarization`，方便调用方知道这轮是哪种上下文。
+
+**验证**
+```text
+node scripts/test-vrchat.mjs
+✅ 关闭说话人识别后不再提 S01/S02
+✅ 关闭后按整段文本，不按说话人分段
+✅ 设置页有说话人识别开关
+
+node scripts/test-vrchat-asr.mjs
+✅ 没有 /health 的 ASR 不阻塞，提示直接转写
+npm run test:audit
+```
+
+**残余**
+- 契约仍是 `text`/`segments`/`speakers`；完全不同的返回格式要在适配层转，不能直接换。
+- `diarization=true` 但接口偶尔返回错编号时，prompt 只能提醒“编号不代表身份”，不能纠正。
+- 设置页默认 URL 仍是 8099，但只是示例；换服务改 URL 即可。

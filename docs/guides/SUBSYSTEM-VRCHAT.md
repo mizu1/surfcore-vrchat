@@ -11,7 +11,7 @@
 | **新进程 → 新对话** | 启动 VRChat（或插件重启后检测到已开着的进程） | 新建一条 DSH 会话 `vrchat-<角色>-<PID>-<时间>`，preset = `vrchat`；旧会话只取消在途回合，不删除 |
 | **AI 自己看** | 模型调用 `mcp__vrchat__vrchat_observe` | 截 VRChat 客户区（1280 宽 JPEG）→ 以图像块返回模型 |
 | **用户按 P 给 AI 看** | VRChat 在前台时按 `P` | 截图 + “主人按了 P”提示 → 送进当前 VRChat 会话（图文一轮）；P 被系统热键截获，不会同时触发 VRChat 自己的按键 |
-| **听到语音** | VRChat 侧一句话结束，POST `/vrchat-api/asr` | 调 MOSS 得到“谁、什么时间、说了什么”→ 作为上下文 + 同时截一张游戏画面 → 送进会话 |
+| **听到语音** | VRChat 侧一句话结束，POST `/vrchat-api/asr` | 调兼容 ASR 得到“谁、什么时间、说了什么”（说话人可选）→ 作为上下文 + 同时截一张游戏画面 → 送进会话 |
 | **听游戏里的人说话** | VRChat 进程存在时自动启动「耳朵」 | WASAPI Loopback 录扬声器输出 → VAD 切句 → 自动 POST `/asr`；不需要麦克风 |
 | **在游戏里说话** | 模型调用 `mcp__vrchat__vrchat_say` | OSC `/chatbox/input` 打印到聊天框 + TTS 播放到 CABLE Input（虚拟麦克风）；语音失败忽略 |
 | **每轮知道自己在 VRChat** | 每一轮提示词 | 注入【VRChat 现场】：PID/窗口/前台、能看什么、看不到什么、这一轮为什么被叫醒 |
@@ -70,7 +70,8 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
       "enabled": true,
       "url": "http://127.0.0.1:8099/v1/audio/transcriptions",
       "timeoutMs": 180000,
-      "autoScreenshot": true
+      "autoScreenshot": true,
+      "diarization": true
     },
     "ear": {
       "enabled": true,
@@ -119,8 +120,9 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | `capture.requireForeground` | 默认 `true`：只截前台游戏窗口，避免截到别的程序 |
 | `hotkey.key` | 单字符（A-Z/0-9）；默认 `P` |
 | `hotkey.minGapMs` | 连按/按住的节流窗口 |
-| `asr.url` | MOSS 转写端点；只填 `http://127.0.0.1:8099` 会自动补 `/v1/audio/transcriptions` |
+| `asr.url` | 任意兼容 ASR 的完整转写端点；只填 `http://127.0.0.1:8099` 会自动补 `/v1/audio/transcriptions` |
 | `asr.autoScreenshot` | 收到语音结束时是否自动截一张游戏画面一起给模型（默认开） |
+| `asr.diarization` | 接口是否返回说话人标签；`true` 读 `speakers`/`segments[].speaker`，`false` 按单路转写、prompt 不假设说话人 |
 | `asr.timeoutMs` | 单次转写超时，默认 180000；长音频/慢机器可加大 |
 | `ear.device` | Loopback 设备 index；空 = 默认扬声器。设置页可枚举选择 |
 | `ear.thresholdDb` | 语音阈值（dBFS），默认 -38；背景音乐大就调高 |
@@ -146,21 +148,22 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 > 所以按 P 不会同时打开 VRChat 的表情菜单/其它 P 键功能；离开游戏立刻注销，其它程序里打 P 正常。
 > 代价：VRChat 前台时不能往它的文本框里打字母 P。要保留打字就改 `hotkey.key`（例如 `F9`）。
 
-### 4.1 语音识别（MOSS-Transcribe-Diarize）
+### 4.1 语音识别（ASR，兼容任意实现）
 
-MOSS 服务（[部署方案](https://github.com/mizu1/MOSS-Transcribe-Diarize---GGUF---CUDA-deployment-plan)）已经在跑时：
+不绑定某个具体 ASR。只要服务满足下面的输入/输出契约，就可以直接换（本地/远程、MOSS/Whisper/
+其它自制服务都行），插件不改：
 
-```
+```text
 VRChat 侧 VAD 判定一句话结束
   → POST /dsh-surfcore/vrchat-api/asr  （原始音频字节 + 令牌）
-  → surfcore 调 ASR 的 /v1/audio/transcriptions
+  → surfcore POST 到配置的完整转写端点（audio/wav 原始字节）
   → {text, segments:[{start,end,speaker,text}], speakers, ...}
   → 格式化成【VRChat 语音】上下文
   → 同时截一张 VRChat 画面
   → 作为一轮 prompt 送进当前 VRChat 会话
 ```
 
-**上游格式**（MOSS 部署层）：
+**输入/输出契约**：
 
 ```bash
 curl -X POST http://127.0.0.1:8099/v1/audio/transcriptions \
@@ -182,6 +185,18 @@ curl -X POST http://127.0.0.1:8099/v1/audio/transcriptions \
 }
 ```
 
+- 只有 `text` 也能用；`segments`/`speakers` 可选。
+- 路径不必是 `/v1/audio/transcriptions`：设置页填**完整端点**；只填 origin 时才自动补这个默认路径。
+- `/health` 可选；没有 `/health` 的接口，测试按钮会提示“直接转写”，不阻塞保存/使用。
+
+**说话人开关**：
+
+- `asr.diarization=true`（默认）：接口返回 `speakers` 或 `segments[].speaker` 时，prompt 会带
+  S01/S02 临时编号和“编号不代表真实身份”的提醒。
+- `asr.diarization=false`：忽略说话人标签，按 `text` 整段处理；prompt 明确“没有说话人分离，
+  不要假设是谁说的”。适合单路/单说话人 ASR。
+- 即使开关打开，接口没返回标签时也会自动按单路处理，不会编造说话人。
+
 **给 VRChat 侧调用的接收口**：
 
 ```bash
@@ -195,11 +210,10 @@ curl -X POST "$BASE/dsh-surfcore/vrchat-api/asr?sampleRate=16000&channels=1&spea
 
 - 支持 `audio/wav` / `audio/mpeg` / `audio/flac` / `audio/ogg`；`application/octet-stream` 或 `audio/pcm` + `sampleRate`/`channels` 会自动包 WAV（PCM16LE）。
 - 可选查询参数：`speaker`（声纹名）、`isTarget=1`（是否主人）、`confidence`（声纹相似度）。
-- 返回 `{ok, sessionId, transcription:{text,segments,speakers}, latencyMs, shot, shotError}`。
-- `S01/S02` 只在本次音频内有效；prompt 里明确提醒模型“ASR 可能有错、编号不代表真实身份”。
+- 返回 `{ok, sessionId, transcription:{text,segments,speakers}, diarization, latencyMs, shot, shotError}`。
 - ASR 失败/超时：返回 `code+hint` 并写 `state.lastError`/plugin.log，但**完全静默**，不投 prompt、不叫醒模型。
 - ASR 成功但没有 `text`/`segments`（推理端过滤、静音、坏段）→ 返回 `skipped:"empty-asr"`，**不触发模型回合**，不烧 token。
-- 设置页 **VRChat → 语音识别** 可以填地址、测试 `/health`、开关自动截图。
+- 设置页 **VRChat → 语音识别** 可以填地址、测试 `/health`、开关自动截图、开关说话人识别。
 
 Python（VRChat 侧 VAD 一句话结束后的最小发送示例）：
 
@@ -229,7 +243,7 @@ with urllib.request.urlopen(req, timeout=180) as response:
   → runtime/vrchat-ear.py（pyaudiowpatch WASAPI Loopback，48k/2ch）
   → 30ms 帧 → 能量 VAD（自适应噪声底 + 700ms 静音收尾）
   → 16k 单声道 PCM16 → POST /dsh-surfcore/vrchat-api/asr
-  → MOSS 返回 S01/S02 + 文本 → 上下文 + 截图 → 送进 VRChat 会话
+  → ASR 返回文本（可选 S01/S02 说话人）→ 上下文 + 截图 → 送进 VRChat 会话
 ```
 
 - 只在 **VRChat 进程存在**时启动；游戏退出即停，避免把浏览器/音乐当对话。

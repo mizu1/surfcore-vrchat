@@ -1,7 +1,7 @@
 # VRChat「耳朵」：WASAPI Loopback 听游戏里的人说话
 
 日期：2026-11-08
-范围：**系统输出采集 → VAD 切句 → MOSS ASR → 上下文 + 截图**。不做麦克风、不做 TTS 回播。
+范围：**系统输出采集 → VAD 切句 → ASR（兼容任意实现）→ 上下文 + 截图**。不做麦克风、不做 TTS 回播。
 
 ## 现象 / 目标
 
@@ -19,7 +19,7 @@
   → 48k/2ch → 16k 单声道 PCM16，30ms 帧
   → 能量 VAD：自适应噪声底 + 阈值 + 700ms 静音收尾 + 15s 强制切段 + **最短 2s**
   → 后台线程 POST /dsh-surfcore/vrchat-api/asr?sampleRate=16000&channels=1
-  → MOSS 返回 segments/speakers → 上下文 + 截图 → 当前 DSH 会话
+  → ASR 返回 segments/speakers（可选）→ 上下文 + 截图 → 当前 DSH 会话
 ```
 
 ### 为什么用 Python 子进程
@@ -61,7 +61,7 @@ VRChat → **耳朵（听游戏里的人说话）**：
 ```text
 python plugins/surfcore/runtime/vrchat-ear.py --selftest   # 合成音频切句
 python plugins/surfcore/runtime/vrchat-ear.py --list       # 枚举 Loopback
-node scripts/test-vrchat-asr.mjs                           # 假 MOSS + Python selftest
+node scripts/test-vrchat-asr.mjs                           # 假 ASR + Python selftest
 node scripts/test-vrchat.mjs                               # 静态/配置/API
 ```
 
@@ -80,7 +80,7 @@ node scripts/test-vrchat.mjs                               # 静态/配置/API
 - 删依赖：`~/.dsh/surfcore/vrchat/ear-vendor` 可整目录删；不碰 ASR/截图/会话。
 - 残余：
   - 系统 Loopback 不能只录 VRChat，会带音乐/其它应用；靠设备选择 + 静音其它应用 + 阈值缓解。
-  - 能量 VAD 不区分人声/音乐；背景音乐可能被切成“句子”送 MOSS。
+  - 能量 VAD 不区分人声/音乐；背景音乐可能被切成“句子”送 ASR。
     **人声/非人声过滤由推理端负责**（2026-11-08 用户决定；本仓库不再内置 Silero/频谱过滤）。
   - 设备切换/阈值改动要「重启耳朵」；不会自动热切。
   - 蓝牙耳机切设备/断连后，PyAudio 可能报错，插件会退避重启耳朵。

@@ -1,14 +1,14 @@
 /**
- * VRChat 语音识别（MOSS-Transcribe-Diarize）结果处理（纯逻辑，可离线单测）。
+ * VRChat 语音识别（ASR）结果处理（纯逻辑，可离线单测）。
  *
- * 上游接口（部署层 server.py）：
+ * 上游是任意兼容的 HTTP 转写接口（MOSS / Whisper / 其它都行），只要：
  *   POST /v1/audio/transcriptions   body=音频二进制（audio/wav 或 multipart file）
  *   -> { text, segments:[{start,end,speaker,text}], speakers, duration, elapsed, rtf }
  *
  * 这里只做三件事：
  *   1. 把上游返回收敛成固定形状（坏字段不影响整段，超长有上限）；
  *   2. 转成模型能读的【VRChat 语音】上下文块（带“识别可能有错”的提醒）；
- *   3. 把 VRChat 侧常见的 16k 单声道 PCM16 包成 WAV（MOSS 服务吃 WAV）。
+ *   3. 把 VRChat 侧常见的 16k 单声道 PCM16 包成 WAV（多数 raw ASR 接口吃 WAV）。
  */
 
 export const ASR_LIMITS = Object.freeze({
@@ -34,7 +34,7 @@ function clip(text, max) {
 }
 
 /**
- * 收敛 MOSS 返回。任何字段坏了都只丢该字段，不抛错——
+ * 收敛任意 ASR 返回。任何字段坏了都只丢该字段，不抛错——
  * ASR 是外挂服务，返回形状可能随部署脚本变化。
  */
 export function normalizeAsrResult(payload, limits = {}) {
@@ -86,17 +86,26 @@ function fmtSeconds(value) {
 }
 
 /**
- * 把识别结果排成模型可读的上下文。关键是三句防幻觉：
+ * 把识别结果排成模型可读的上下文。关键是防幻觉：
  *   · 这是 ASR，可能有错；
- *   · S01/S02 只是本次音频里的临时编号；
- *   · 不要把它当成逐字原话去复述/引用。
+ *   · 只有接口真的返回说话人标签时，才说明 S01/S02 是临时编号；
+ *   · 没有说话人分离时，不要假设是谁说的。
  */
-export function buildAsrContextBlock(result, { speaker = '', isTarget = false, confidence = null, source = 'VRChat', now = Date.now() } = {}) {
+export function buildAsrContextBlock(result, { speaker = '', isTarget = false, confidence = null, source = 'VRChat', now = Date.now(), diarization = true } = {}) {
   const data = result && typeof result === 'object' ? result : normalizeAsrResult(result);
+  const hasSpeakerLabels = Boolean(
+    (Array.isArray(data.speakers) && data.speakers.length)
+    || (Array.isArray(data.segments) && data.segments.some((seg) => seg?.speaker)),
+  );
+  const useDiarization = diarization !== false && hasSpeakerLabels;
   const lines = [];
   lines.push(`【${source} 语音｜刚刚听到的一段对话】`);
-  lines.push('- 这是语音识别（MOSS-Transcribe-Diarize）结果，可能有错字/漏字/断句错误；不要把它当成绝对准确的原话，也不要逐字复述。');
-  lines.push('- S01 / S02 只是本次音频里的临时说话人编号，不代表真实身份；不要凭编号推断是谁。');
+  lines.push('- 这是语音识别（ASR）结果，可能有错字/漏字/断句错误；不要把它当成绝对准确的原话，也不要逐字复述。');
+  if (useDiarization) {
+    lines.push('- S01 / S02 只是本次音频里的临时说话人编号，不代表真实身份；不要凭编号推断是谁。');
+  } else {
+    lines.push('- 这次识别没有说话人分离；不要假设是谁说的。');
+  }
   if (speaker) {
     if (isTarget === true) {
       const score = Number.isFinite(Number(confidence)) ? `，声纹相似度 ${Number(confidence).toFixed(2)}` : '';
@@ -105,16 +114,20 @@ export function buildAsrContextBlock(result, { speaker = '', isTarget = false, c
       lines.push(`- 这次识别到的是 ${clip(speaker, 40) || '一位访客'}（未匹配主人声纹）。`);
     }
   }
-  if (data.speakers?.length) {
+  if (useDiarization && data.speakers?.length) {
     lines.push(`- 本次识别到 ${data.speakers.length} 位说话人：${data.speakers.join('、')}。`);
   }
-  if (data.segments?.length) {
+  if (useDiarization && data.segments?.length) {
     for (const seg of data.segments) {
       const who = seg.speaker ? `说话人 ${seg.speaker}` : '说话人';
       lines.push(`- ${who}（${fmtSeconds(seg.start)}–${fmtSeconds(seg.end)}s）：${seg.text}`);
     }
   } else if (data.text) {
     lines.push(`- 整段：${data.text}`);
+  } else if (data.segments?.length) {
+    for (const seg of data.segments) {
+      lines.push(`- （${fmtSeconds(seg.start)}–${fmtSeconds(seg.end)}s）：${seg.text}`);
+    }
   } else {
     lines.push('- （这段音频没有识别出可用的文字）');
   }
@@ -124,7 +137,7 @@ export function buildAsrContextBlock(result, { speaker = '', isTarget = false, c
 
 /**
  * 16-bit little-endian PCM -> WAV。VRChat/语音侧常见 16k 单声道 PCM；
- * MOSS 服务的 raw 模式要 WAV（multipart 才自动转格式，这里走 raw）。
+ * 多数 ASR 的 raw 模式要 WAV（multipart 才自动转格式，这里走 raw）。
  * 已经是 WAV（RIFF....WAVE）就原样返回，避免二次包头。
  */
 export function pcm16ToWav(pcm, { sampleRate = 16000, channels = 1 } = {}) {

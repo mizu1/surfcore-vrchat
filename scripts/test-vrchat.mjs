@@ -47,7 +47,9 @@ console.log('## 1. 配置收敛');
   ok(defaults.enabled === true && defaults.preset === 'vrchat', '空配置 → 默认开启，preset=vrchat');
   ok(defaults.capture.maxWidth === 1280 && defaults.capture.format === 'jpeg', '截图默认 1280 / jpeg');
   ok(defaults.hotkey.key === 'P', '热键默认 P');
-  ok(defaults.asr.enabled === true && defaults.asr.url.endsWith('/v1/audio/transcriptions'), 'ASR 默认开启并指向 MOSS 转写端点');
+  ok(defaults.asr.enabled === true && defaults.asr.url.endsWith('/v1/audio/transcriptions'), 'ASR 默认开启并指向默认转写端点');
+  ok(defaults.asr.diarization === true, 'ASR 默认按带说话人识别处理');
+  ok(normalizeVrchatConfig({ asr: { diarization: false } }).asr.diarization === false, '说话人识别开关可关');
   ok(defaults.ear.enabled === true && defaults.ear.thresholdDb === -38 && defaults.ear.silenceMs === 700, '耳朵默认开启（-38dB / 700ms）');
   ok(defaults.ear.minSpeechMs === 2000, '耳朵默认过滤 2 秒以内的短音');
   ok(normalizeVrchatConfig({ ear: { minSpeechMs: 100 } }).ear.minSpeechMs === 2000, '旧配置/脏值也不能低于 2 秒');
@@ -168,13 +170,16 @@ console.log('## 6.5 ASR 结果收敛 / 上下文 / WAV 封装');
     duration: 12,
   };
   const r = normalizeAsrResult(payload);
-  ok(r.segments.length === 2 && r.speakers.join(',') === 'S01,S02', '按 MOSS 响应保留 segments/speakers');
+  ok(r.segments.length === 2 && r.speakers.join(',') === 'S01,S02', '按 ASR 响应保留 segments/speakers');
   ok(r.text.startsWith('各位好') && r.duration === 12, '保留整段 text 与 duration');
   const block = buildAsrContextBlock(r, { speaker: '主人', isTarget: true, confidence: 0.93 });
   for (const needle of ['【VRChat 语音', 'S01', 'S02', '0.2–4.6s', '识别', '临时', '主人', '0.93', '2 位说话人']) {
     ok(block.includes(needle), `上下文包含「${needle}」`);
   }
   ok(!block.includes('undefined'), '上下文没有 undefined');
+  const plain = buildAsrContextBlock(r, { diarization: false });
+  ok(plain.includes('没有说话人分离') && !plain.includes('S01') && !plain.includes('2 位说话人'), '关闭说话人识别后不再提 S01/S02');
+  ok(plain.includes('整段：各位好'), '关闭后按整段文本，不按说话人分段');
   const noSeg = normalizeAsrResult({ text: '只有文本', duration: 3 });
   ok(noSeg.segments.length === 0 && buildAsrContextBlock(noSeg).includes('整段：只有文本'), '无 segments 时用整段文本');
   const bad = normalizeAsrResult({ segments: [null, { text: '' }, { start: 'x', end: 'y', speaker: 1, text: '坏字段也能用' }], text: '' });
@@ -298,6 +303,7 @@ console.log('## 8.5 设置页 VRChat 标签');
   ok(client.includes('["voiceOut", "echoHeard"]'), '设置页有「回复前显示听到的话」开关');
   ok(client.includes('["move", "url"]') && client.includes('/vrchat/move-test'), '设置页有移动执行层地址/健康检查');
   ok(client.includes('["ear", "minSpeechMs"]'), '设置页有最短语音（2 秒）字段');
+  ok(client.includes('["asr", "diarization"]') && client.includes('说话人识别'), '设置页有说话人识别开关');
   const mcp = fs.readFileSync(path.join(ROOT, 'src', 'mcp-vrchat.js'), 'utf8');
   ok(mcp.includes("'vrchat_say'") && mcp.includes("'/speak'"), 'MCP 有 vrchat_say → /speak');
   const preset = fs.readFileSync(path.join(ROOT, 'dsh', 'agent-presets', 'vrchat', 'agent.cordis.yml'), 'utf8');

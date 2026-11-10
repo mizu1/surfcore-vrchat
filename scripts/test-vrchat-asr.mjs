@@ -1,6 +1,6 @@
-// VRChat 语音识别（MOSS）链路的离线回归。
+// VRChat 语音识别（ASR）链路的离线回归。
 //
-// 真 ASR 服务不在测试里跑；这里起一个本机假 MOSS：
+// 真 ASR 服务不在测试里跑；这里起一个本机假 ASR：
 //   POST /v1/audio/transcriptions -> 固定 segments（S01/S02）
 //   GET  /health                 -> 固定状态
 // 然后走真实 service.handleAudio：音频 → WAV 识别 → 上下文块 → DSH prompt。
@@ -33,7 +33,12 @@ const server = http.createServer((req, res) => {
     requests.push({ method: req.method, url: req.url, contentType: req.headers['content-type'], bytes: body.length, body });
     res.setHeader('content-type', 'application/json; charset=utf-8');
     if (req.url === '/health') {
-      res.end(JSON.stringify({ status: 'ok', model: 'moss-transcribe-q4_0.gguf', backend: 'CUDA', load_seconds: 0.55 }));
+      if (mode === 'no-health') {
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: 'no health endpoint' }));
+        return;
+      }
+      res.end(JSON.stringify({ status: 'ok', model: 'test-asr-model', backend: 'CUDA', load_seconds: 0.55 }));
       return;
     }
     if (mode === 'error') {
@@ -107,7 +112,11 @@ try {
   await svc.attach({ pid: 4321 });
   prompts.length = 0;
   const health = await svc.testAsr();
-  ok(health.ok === true && health.model === 'moss-transcribe-q4_0.gguf' && health.backend === 'CUDA', 'testAsr 读 /health 并回传 model/backend');
+  ok(health.ok === true && health.model === 'test-asr-model' && health.backend === 'CUDA', 'testAsr 读 /health 并回传 model/backend');
+  mode = 'no-health';
+  const noHealth = await svc.testAsr();
+  ok(noHealth.ok === true && noHealth.health === 'unavailable' && String(noHealth.warning || '').includes('/health'), '没有 /health 的 ASR 不阻塞，提示直接转写');
+  mode = 'ok';
 
   console.log('## 2. WAV 音频：转写 → 上下文 → prompt');
   const result = await svc.handleAudio({

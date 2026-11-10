@@ -8042,9 +8042,9 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
           field("截图格式", "jpeg 体积小；png 更清晰但更贵", ["capture", "format"], { kind: "select", options: [["jpeg", "JPEG"], ["png", "PNG"]] }),
           field("JPEG 质量", "默认 82；只在 jpeg 下有效", ["capture", "quality"], { kind: "number", min: 30, max: 95, step: 1 }),
           field("要求游戏在前台", "默认开；后台截图会失败（而不是截到别的窗口）", ["capture", "requireForeground"], { kind: "switch" }),
-          h("div", { className: "qbw-group" }, "语音识别（MOSS ASR）"),
-          field("启用语音识别", "VRChat 侧一句话说完后，把整段音频送给 MOSS；说话人/时间/文本作为上下文，和截图一起进对话", ["asr", "enabled"], { kind: "switch" }),
-          h(Row, { label: "ASR 地址", hint: "MOSS 的转写端点；只填 http://127.0.0.1:8099 会自动补 /v1/audio/transcriptions" },
+          h("div", { className: "qbw-group" }, "语音识别（ASR）"),
+          field("启用语音识别", "把 VAD 切出的整段音频送给任意兼容 ASR；返回 text/segments/speakers 即可，不限定具体实现", ["asr", "enabled"], { kind: "switch" }),
+          h(Row, { label: "ASR 地址", hint: "填完整转写端点；只填 http://127.0.0.1:8099 会自动补 /v1/audio/transcriptions" },
             h("input", {
               className: "qbw-input",
               value: asr.url || "",
@@ -8053,22 +8053,27 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
             })),
           field("ASR 超时（毫秒）", "默认 180000；长音频/慢机器可加大", ["asr", "timeoutMs"], { kind: "number", min: 5000, max: 600000, step: 5000 }),
           field("收到语音时自动截图", "默认开：语音结束立刻截一张 VRChat 画面，与转写一起交给模型", ["asr", "autoScreenshot"], { kind: "switch" }),
+          field("说话人识别（多说话人）", "接口返回 speakers / segments[].speaker 时打开；关闭后按单路转写，prompt 不再提 S01/S02、也不假设是谁说的", ["asr", "diarization"], { kind: "switch" }),
           h("div", { className: "qbw-actions" },
             h(Btn, {
               kind: "qbw-btn2",
               disabled: busy === "asr" || !!dirty,
               onClick: testAsr,
-              title: dirty ? "先点底部保存，再测试 ASR" : "只读调用 MOSS /health，不送音频",
+              title: dirty ? "先点底部保存，再测试 ASR" : "只读调用 /health；没有 /health 的接口会提示直接转写",
             }, busy === "asr" ? "测试中…" : "测试 ASR 连接")),
           asrTest ? h("div", {
             className: asrTest.ok ? "qbw-ok" : "qbw-err",
             style: { marginTop: "6px", whiteSpace: "pre-wrap" },
           }, asrTest.ok
-            ? `✓ ${asrTest.model || "MOSS"} · ${asrTest.backend || "?"} · ${asrTest.latencyMs}ms${asrTest.loadSeconds != null ? ` · 模型加载 ${asrTest.loadSeconds}s` : ""}`
+            ? (asrTest.health === "unavailable"
+              ? `✓ 服务可达 · ${asrTest.latencyMs}ms · ${asrTest.warning || "没有 /health，不影响转写"}`
+              : `✓ ${asrTest.model || "ASR 服务"}${asrTest.backend ? ` · ${asrTest.backend}` : ""} · ${asrTest.latencyMs}ms${asrTest.loadSeconds != null ? ` · 模型加载 ${asrTest.loadSeconds}s` : ""}`)
             : `${asrTest.error || "连接失败"}${asrTest.code ? `（${asrTest.code}）` : ""}${asrTest.hint ? `\n下一步：${asrTest.hint}` : ""}`) : null,
           h("div", { className: "qbw-hint", style: { marginTop: "6px" } },
             "VRChat 侧在 VAD 判定一句话结束后，把整段音频 POST 到 /dsh-surfcore/vrchat-api/asr（令牌见 host.json）；支持 audio/wav，或 16k 单声道 PCM 加 ?sampleRate=16000&channels=1。",
-            "识别结果会带 S01/S02 临时说话人、时间段和文本；prompt 里已提醒模型“ASR 可能有错、编号不代表真实身份”。"),
+            asr.diarization !== false
+              ? "当前按“带说话人识别”处理：接口可返回 S01/S02 临时编号；prompt 会提醒模型编号不代表真实身份。"
+              : "当前按“单路转写”处理：不读 speakers/segments[].speaker，prompt 不会假设说话人是谁。"),
           h("div", { className: "qbw-group" }, "耳朵（听游戏里的人说话）"),
           field("启用耳朵", "用 WASAPI Loopback 听扬声器输出（不是麦克风）；VRChat 里有声音就切句送 ASR，只在 VRChat 运行时启动", ["ear", "enabled"], { kind: "switch" }),
           h(Row, { label: "监听设备", hint: "Loopback 录的是某个扬声器的输出；VRChat 实际从哪个设备发声就选哪个。默认 = 系统默认扬声器" },

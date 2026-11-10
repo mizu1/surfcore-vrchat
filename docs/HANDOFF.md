@@ -12,11 +12,11 @@
 - **分支/工作区**：`D:\ProgramProject\Python\surfcore-vrchat\surfcore` @ `feat/vrchat-vision`；live 插件 junction 指向本仓库。
 - **本批**：
   - 看见：`vrchat_observe` 截图、P 热键、每轮现场提示、新进程新会话；
-  - 听见：`runtime/vrchat-ear.py`（WASAPI Loopback 听扬声器 + VAD → `/vrchat-api/asr` → MOSS）；
+  - 听见：`runtime/vrchat-ear.py`（WASAPI Loopback 听扬声器 + VAD → `/vrchat-api/asr` → 任意兼容 ASR）；
   - 说话：`src/vrchat-osc.js`（chatbox 9000）+ MCP `vrchat_say` + `runtime/vrchat-voice.py`（TTS → CABLE Input，失败忽略）；
   - 设置页 VRChat：ASR 地址/测试、耳朵设备/阈值、OSC 地址/端口/测试、虚拟麦克风设备/音量/测试。
-- **测试**：`npm run test:audit` **157/157**；VRChat 四个回归（`test-vrchat` / `-service` / `-mcp` / `-asr`）全绿；
-  真实 MOSS `zh.mp3` 转写、真实 UDP OSC、Python 播放 `CABLE Input` 均手工验证。
+- **测试**：`npm run test:audit` **158/158**；VRChat 五个回归（`test-vrchat` / `-service` / `-mcp` / `-asr` / `-move`）全绿；
+  真实 ASR 转写、真实 UDP OSC、Python 播放 `CABLE Input`、移动执行层 health 均手工验证。
 - **未验证**：重启 DSH 后的真机 UI、VRChat chatbox 实际显示、TTS 需要用户先在「设置 → 语音」开启并启动 voxd/云端。
 - **已知**：当前这台机器没有 `socialV2.voice.tts` 配置、voxd 8765 未监听，所以现在只会发 chatbox，语音按设计忽略。
 

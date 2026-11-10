@@ -37,7 +37,7 @@
 | [guides/PURPOSE_OUTREACH.md](guides/PURPOSE_OUTREACH.md) | **目的机制（主动找主人）**：从近期 QQ+B站 记忆提炼「目的」→ 定期搭话（分享🧀/索取）；**载体 QQ / 桌宠**（2026-10-25）与互斥/回落、排程与硬闸门、素材/候选/提示词、内部备忘与 pending、状态文件、API、配置、预览/试一次、验证与回滚 | ✅ 2026-10-25 更新 |
 | [../plugins/surfcore/docs/PET.md](../plugins/surfcore/docs/PET.md) | **桌宠栏目**：安装/启动、**文本/语音对话**、气泡与「回复」按钮、主动搭话的桌宠载体、`pet-api` 本地令牌接口、数据位置与排障 | ✅ 2026-10-25 更新 |
 | [guides/CONVERSATION_CLOSURE.md](guides/CONVERSATION_CLOSURE.md) | **对话收尾判断**：六类信号 → continue/linger/close；`qq_close_conversation` 与 mark_read/潜水的边界；未答提问硬闸、冷却与重开、结束点记录、配置/验证/回滚 | ✅ 2026-10-24 新增 |
-| [guides/SUBSYSTEM-VRCHAT.md](guides/SUBSYSTEM-VRCHAT.md) | **VRChat 接入**：进程→新 DSH 会话、每轮现场提示、`vrchat_observe` 截图、前台按 P 发给 AI、MOSS ASR、耳朵（WASAPI Loopback 听游戏里的人说话）、OSC chatbox + `vrchat_say`（TTS 到虚拟麦克风）、本地令牌接口（attach/say/asr/speak/events）、配置与排障、安全边界 | ✅ 2026-11-08 新增（实验） |
+| [guides/SUBSYSTEM-VRCHAT.md](guides/SUBSYSTEM-VRCHAT.md) | **VRChat 接入**：进程→新 DSH 会话、每轮现场提示、`vrchat_observe` 截图、前台按 P 发给 AI、ASR（兼容任意实现，可选说话人识别）、耳朵（WASAPI Loopback 听游戏里的人说话）、OSC chatbox + `vrchat_say`（TTS 到虚拟麦克风）、`vrchat_move`（外部执行层移动/跟随）、本地令牌接口（attach/say/asr/speak/events/move）、配置与排障、安全边界 | ✅ 2026-11-08 新增（实验） |
 
 ### 2026-10-26 全仓库梳理（新，建议按顺序读）
 

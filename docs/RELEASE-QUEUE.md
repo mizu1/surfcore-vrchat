@@ -43,8 +43,9 @@
 - 设置页：新增独立「VRChat」标签（`VrchatTab`，排在桌宠后）：运行状态、测试截图预览、开新对话、
   重启监视器、打开截图目录、接入/热键/截图/隐私参数；宿主新增 `/dsh-surfcore/api/vrchat/*`。
 - 语音识别：`src/vrchat-asr.js`（结果收敛/上下文/WAV 封装）；`vrchat.asr` 配置；
-  `/dsh-surfcore/vrchat-api/asr` 接收原始音频 → 调 MOSS `/v1/audio/transcriptions`
-  → 说话人/时间/文本作为上下文 + 并行截图 → 送会话；设置页 ASR 地址与 `/health` 测试。
+  `/dsh-surfcore/vrchat-api/asr` 接收原始音频 → 调任意兼容 ASR 的完整转写端点
+  → 说话人/时间/文本作为上下文 + 并行截图 → 送会话；`/health` 可选，设置页可关说话人识别。
+- ASR 解耦：菜单/prompt 不再写死 MOSS；`asr.diarization=false` 按单路转写，prompt 不假设说话人。
 - ASR 空结果（无 text/segments）返回 `skipped:"empty-asr"`，不触发模型回合；推理端过滤后不再每段空音频烧 token。
 - ASR 失败也完全静默：只返回 code/hint、写 state/日志，不再投“没听清”prompt。
 - 耳朵：`runtime/vrchat-ear.py`（pyaudiowpatch WASAPI Loopback + 能量 VAD + 后台 POST 队列）；
@@ -76,7 +77,7 @@
 node scripts/test-vrchat.mjs           # 纯逻辑/接口/preset/setup 静态契约 + OSC 编码/144 截断，全绿
 node scripts/test-vrchat-service.mjs   # 假 ctx + 真 UDP：chatbox/typing、TTS 未开启仍发 chatbox，全绿
 node scripts/test-vrchat-mcp.mjs       # 真 stdio MCP + 假插件：observe image、vrchat_say、vrchat_move（task_id/名字/409）、语音失败忽略，全绿
-node scripts/test-vrchat-asr.mjs       # 假 MOSS：WAV/PCM→上下文+prompt、空 ASR/失败均不触发 prompt、Python 耳朵 VAD selftest，全绿
+node scripts/test-vrchat-asr.mjs       # 假 ASR：WAV/PCM→上下文+prompt、空 ASR/失败均不触发 prompt、无 /health、Python 耳朵 VAD selftest，全绿
 node scripts/test-vrchat-move.mjs      # 假执行层：health/walk/follow(wait=false)/locate/status/409/关闭，全绿
 node scripts/test-agent-preset-patches.mjs  # 3 个 preset + 守卫裸说明符，全绿
 node scripts/test-audit-setup.mjs      # 第 4 个 MCP 幂等/回滚，PASS

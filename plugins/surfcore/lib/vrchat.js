@@ -1482,15 +1482,15 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     return { ok: true, image: { mimeType: shot.mimeType, data: shot.base64 }, meta: { width: shot.width, height: shot.height, bytes: shot.bytes, pid: shot.pid, foreground: shot.foreground } };
   }
 
-  // ── 语音识别（MOSS-Transcribe-Diarize）──────────────────────────────────
-  /** 设置页「测试 ASR 连接」：只读 /health，不送音频。 */
+  // ── 语音识别（任意兼容 HTTP 接口）──────────────────────────────────────
+  /** 设置页「测试 ASR 连接」：优先只读 /health；没有 health 的接口也能直接转写。 */
   async function testAsr() {
     const cfg = maybeReloadConfig();
     if (!cfg.asr.enabled) {
       return { ok: false, code: 'vrchat.asr-disabled', error: '语音识别已关闭', hint: '在设置页打开「启用语音识别」并保存' };
     }
     if (!cfg.asr.url) {
-      return { ok: false, code: 'vrchat.asr-no-url', error: '还没填 ASR 地址', hint: '填 MOSS 服务地址，例如 http://127.0.0.1:8099' };
+      return { ok: false, code: 'vrchat.asr-no-url', error: '还没填 ASR 地址', hint: '填 ASR 服务地址，例如 http://127.0.0.1:8099' };
     }
     const healthUrl = asrHealthUrl(cfg.asr.url);
     if (!healthUrl) return { ok: false, code: 'vrchat.asr-bad-url', error: `ASR 地址不合法：${cfg.asr.url}`, hint: '地址要带 http:// 或 https://；只填 base 也可以' };
@@ -1502,12 +1502,23 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       });
       let data = null;
       try { data = await response.json(); } catch {}
+      if (response.status === 404 || response.status === 405) {
+        return {
+          ok: true,
+          url: cfg.asr.url,
+          healthUrl,
+          health: 'unavailable',
+          latencyMs: Date.now() - startedAt,
+          diarization: cfg.asr.diarization,
+          warning: '该 ASR 没有 /health（404/405），不影响转写；直接发语音即可',
+        };
+      }
       if (!response.ok) {
         return {
           ok: false,
           code: 'vrchat.asr-http',
           error: `ASR 健康检查 HTTP ${response.status}`,
-          hint: '确认 MOSS 服务已启动、端口/路径正确；看 server.py 的窗口日志',
+          hint: '确认 ASR 服务已启动、端口/路径正确；查看该服务的日志',
         };
       }
       return {
@@ -1515,6 +1526,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
         url: cfg.asr.url,
         healthUrl,
         latencyMs: Date.now() - startedAt,
+        diarization: cfg.asr.diarization,
         status: String(data?.status ?? ''),
         model: String(data?.model ?? ''),
         backend: String(data?.backend ?? ''),
@@ -1525,20 +1537,20 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
         ok: false,
         code: 'vrchat.asr-unreachable',
         error: String(error?.message ?? error).slice(0, 200),
-        hint: `先启动 MOSS：python server.py --port 8099；再确认地址 ${cfg.asr.url}`,
+        hint: `先启动 ASR 服务；再确认地址 ${cfg.asr.url} 可访问`,
       };
     }
   }
 
   /**
-   * 把一段音频送到 MOSS。
+   * 把一段音频送到 ASR 接口。
    * 支持 WAV/MP3/FLAC/OGG 原样转发；PCM16LE（VRChat 侧常见）自动包 WAV。
    * @returns {Promise<{ok:true, result:object, latencyMs:number, contentType:string, bytes:number}>}
    */
   async function transcribeAudio({ audio, mimeType = 'audio/wav', meta = {} } = {}) {
     const cfg = maybeReloadConfig();
     if (!cfg.asr.enabled) throw codedError('vrchat.asr-disabled', '语音识别已关闭', '在设置页打开「启用语音识别」');
-    if (!cfg.asr.url) throw codedError('vrchat.asr-no-url', '还没配置 ASR 地址', '设置页 VRChat → 语音识别 → 填 MOSS 地址');
+    if (!cfg.asr.url) throw codedError('vrchat.asr-no-url', '还没配置 ASR 地址', '设置页 VRChat → 语音识别 → 填 ASR 地址');
     const input = Buffer.isBuffer(audio) ? audio : Buffer.from(audio ?? []);
     if (!input.length) throw codedError('vrchat.asr-empty', '收到空音频', '检查 VRChat 侧是否真的传了音频字节');
 
@@ -1571,7 +1583,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       throw codedError(
         timeout ? 'vrchat.asr-timeout' : 'vrchat.asr-unreachable',
         timeout ? `ASR 超过 ${Math.round(cfg.asr.timeoutMs / 1000)} 秒没返回` : `连不上 ASR：${String(error?.message ?? error).slice(0, 160)}`,
-        `确认 MOSS 服务在 ${cfg.asr.url} 运行（python server.py --port 8099），并检查网络/防火墙`,
+        `确认 ASR 服务在 ${cfg.asr.url} 运行，并检查网络/防火墙`,
       );
     }
     if (!response.ok) {
@@ -1579,7 +1591,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       throw codedError(
         'vrchat.asr-http',
         `ASR HTTP ${response.status}${detail ? `：${detail.slice(0, 200)}` : ''}`,
-        '看 MOSS server.py 的日志：模型是否加载、音频格式是否被支持',
+        '看 ASR 服务日志：模型是否加载、音频格式是否被支持',
       );
     }
     let data = null;
@@ -1627,7 +1639,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     } catch (error) {
       const code = String(error?.code || 'vrchat.asr-failed');
       const message = String(error?.message ?? error).slice(0, 240);
-      const hint = String(error?.hint || '检查 MOSS 服务与设置页地址');
+      const hint = String(error?.hint || '检查 ASR 服务与设置页地址');
       lastError = `${message}${hint ? `｜${hint}` : ''}`;
       setState({ lastError });
       pluginLog('[vrchat] 语音识别失败（不触发模型，仅记日志/状态）：', lastError);
@@ -1650,6 +1662,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
         skipped: 'empty-asr',
         sessionId,
         transcription,
+        diarization: cfg.asr.diarization,
         latencyMs: asr.latencyMs,
         shot: null,
         shotError: null,
@@ -1660,6 +1673,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       speaker: meta.speaker,
       isTarget: meta.isTarget === true,
       confidence: meta.confidence,
+      diarization: cfg.asr.diarization,
     });
     let shot = null;
     let shotError = null;
@@ -1683,11 +1697,12 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       const heardText = String(transcription.text || transcription.segments.at(-1)?.text || '').trim().slice(0, 200);
       pendingHeard = heardText ? { text: heardText, at: Date.now() } : null;
       const sent = await sendPromptNow({ reason: 'voice', text, image: shot });
-      pluginLog(`[vrchat] 语音识别完成：${asr.result.segments.length} 段 / ${asr.result.speakers.length} 位说话人 / ${asr.latencyMs}ms，已送进会话${shot ? '（含截图）' : '（无截图）'}`);
+      pluginLog(`[vrchat] 语音识别完成：${asr.result.segments.length} 段 / ${cfg.asr.diarization ? `${asr.result.speakers.length} 位说话人` : '单路转写'} / ${asr.latencyMs}ms，已送进会话${shot ? '（含截图）' : '（无截图）'}`);
       return {
         ok: true,
         sessionId: sent.sessionId,
         transcription,
+        diarization: cfg.asr.diarization,
         latencyMs: asr.latencyMs,
         shot: shot ? { width: shot.width, height: shot.height, bytes: shot.bytes } : null,
         shotError,

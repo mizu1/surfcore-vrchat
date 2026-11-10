@@ -40,14 +40,16 @@ export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
     // 按住 P 时 Windows 会持续回报按下；只认第一次，且 1.5 秒内不重复触发。
     minGapMs: 1500,
   }),
-  // 语音识别（MOSS-Transcribe-Diarize 的常驻 HTTP 服务）。
-  // url 是**完整转写端点**；只填 base 时自动补 /v1/audio/transcriptions。
+  // 语音识别（ASR）：任意兼容 HTTP 接口即可；url 是完整转写端点，
+  // 只填 base 时自动补 /v1/audio/transcriptions。
   asr: Object.freeze({
     enabled: true,
     url: 'http://127.0.0.1:8099/v1/audio/transcriptions',
     timeoutMs: 180000,
     // 收到语音结束时，顺手截一张 VRChat 画面一起交给模型。
     autoScreenshot: true,
+    // 接口是否返回 speakers / segments[].speaker；关掉后 prompt 按单路转写处理。
+    diarization: true,
   }),
   // “耳朵”：WASAPI Loopback 听默认扬声器（VRChat 里的人声），VAD 切句后送 ASR。
   // 注意是系统输出，不是麦克风；VRChat 走哪个扬声器就选哪个设备。
@@ -111,7 +113,7 @@ function strIn(value, fallback, allowed) {
 }
 
 /**
- * ASR 地址收敛：填 base（http://127.0.0.1:8099）时自动补 MOSS 的转写端点；
+ * ASR 地址收敛：只填 base（如 http://127.0.0.1:8099）时自动补默认转写端点；
  * 填完整端点则原样保留。非法值回落默认，避免把坏地址写进配置后整段保存失败。
  */
 export function normalizeAsrUrl(value, fallback = DEFAULT_VRCHAT_CONFIG.asr.url) {
@@ -129,7 +131,7 @@ export function normalizeAsrUrl(value, fallback = DEFAULT_VRCHAT_CONFIG.asr.url)
   }
 }
 
-/** 从完整转写 URL 推出 MOSS 的 /health 地址（只认 origin）。 */
+/** 从完整转写 URL 推出 /health 地址（只认 origin）。 */
 export function asrHealthUrl(transcriptionsUrl) {
   try {
     const parsed = new URL(String(transcriptionsUrl ?? ''));
@@ -193,6 +195,7 @@ export function normalizeVrchatConfig(raw = {}) {
       url: normalizeAsrUrl(asr.url, DEFAULT_VRCHAT_CONFIG.asr.url),
       timeoutMs: intIn(asr.timeoutMs, DEFAULT_VRCHAT_CONFIG.asr.timeoutMs, 5000, 600000),
       autoScreenshot: boolOr(asr.autoScreenshot, DEFAULT_VRCHAT_CONFIG.asr.autoScreenshot),
+      diarization: boolOr(asr.diarization, DEFAULT_VRCHAT_CONFIG.asr.diarization),
     },
     ear: {
       enabled: boolOr(ear.enabled, DEFAULT_VRCHAT_CONFIG.ear.enabled),
@@ -535,7 +538,7 @@ export function summarizeVrchatStatus({ config, state, watcher, ear, voice, sess
       lastError: String(ear?.lastError || ''),
       startedAt: ear?.startedAt || '',
     },
-    asr: { enabled: cfg.asr.enabled, url: cfg.asr.url },
+    asr: { enabled: cfg.asr.enabled, url: cfg.asr.url, diarization: cfg.asr.diarization },
     move: { enabled: cfg.move.enabled, url: cfg.move.url },
     osc: { enabled: cfg.osc.enabled, host: cfg.osc.host, port: cfg.osc.port },
     voiceOut: {
