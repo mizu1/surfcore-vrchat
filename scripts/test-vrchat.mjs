@@ -26,7 +26,6 @@ import {
   summarizeVrchatStatus,
   normalizeAsrUrl,
   asrHealthUrl,
-  computeHeardDelay,
   normalizeMoveUrl,
 } from '../src/vrchat-scene.js';
 import { normalizeAsrResult, buildAsrContextBlock, pcm16ToWav } from '../src/vrchat-asr.js';
@@ -56,8 +55,6 @@ console.log('## 1. 配置收敛');
   ok(defaults.osc.enabled === true && defaults.osc.port === 9000, 'OSC 默认开启、端口 9000');
   ok(defaults.voiceOut.enabled === true && defaults.voiceOut.device === 'CABLE Input', '语音默认播放到 CABLE Input');
   ok(defaults.voiceOut.provider === 'default' && defaults.voiceOut.edgeVoice === 'zh-CN-XiaoxiaoNeural', 'TTS 默认走语音页，Edge 声音默认晓晓');
-  ok(defaults.voiceOut.echoHeard === true, '默认回复前单独显示听到的话');
-  ok(defaults.voiceOut.heardDisplayMs === 2000, '「听到」默认停留 2s');
   ok(defaults.move.enabled === true && defaults.move.url === 'http://127.0.0.1:8765', '移动执行层默认 127.0.0.1:8765');
   ok(normalizeMoveUrl('127.0.0.1:9999') === 'http://127.0.0.1:9999', '移动地址补 http://');
   ok(normalizeMoveUrl('http://example.com:8765') === 'http://127.0.0.1:8765', '非回环移动地址回退默认（防 SSRF）');
@@ -215,15 +212,6 @@ console.log('## 6.6 OSC chatbox 编码');
   ok(clampChatboxText('a\r\nb').text === 'a\nb', '保留换行、去掉 CR');
 }
 
-console.log('## 6.7 听到播报时序');
-{
-  const now = 100000;
-  ok(computeHeardDelay({ now, ttsBusyUntil: now + 5000, lastChatboxAt: now - 1000 }) === 5000, '上一段 TTS 没结束 → 等到结束');
-  ok(computeHeardDelay({ now, ttsBusyUntil: 0, lastChatboxAt: now - 1000 }) === 1000, 'TTS 未知 → 上一条消息后补 2s');
-  ok(computeHeardDelay({ now, ttsBusyUntil: 0, lastChatboxAt: 0 }) === 0, '没有上一段 → 不等待');
-  ok(computeHeardDelay({ now, ttsBusyUntil: now + 99999, lastChatboxAt: 0, maxWaitMs: 15000 }) === 15000, '等待有 15s 上限');
-}
-
 console.log('## 7. 状态摘要');
 {
   const status = summarizeVrchatStatus({
@@ -300,7 +288,6 @@ console.log('## 8.5 设置页 VRChat 标签');
   ok(fs.existsSync(path.join(ROOT, 'plugins', 'surfcore', 'runtime', 'vrchat-edge-tts.py')), 'Edge TTS Python helper 存在');
   ok(fs.existsSync(path.join(ROOT, 'src', 'edge-tts.js')), 'Edge TTS Node 客户端存在');
   ok(client.includes('Edge TTS') && client.includes('["voiceOut", "provider"]'), '设置页有 Edge TTS 选项');
-  ok(client.includes('["voiceOut", "echoHeard"]'), '设置页有「回复前显示听到的话」开关');
   ok(client.includes('["move", "url"]') && client.includes('/vrchat/move-test'), '设置页有移动执行层地址/健康检查');
   ok(client.includes('["ear", "minSpeechMs"]'), '设置页有最短语音（2 秒）字段');
   ok(client.includes('["asr", "diarization"]') && client.includes('说话人识别'), '设置页有说话人识别开关');

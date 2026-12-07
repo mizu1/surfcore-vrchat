@@ -190,8 +190,6 @@ export const DEFAULT_UNIFIED = {
       device: 'CABLE Input',
       volume: 1,
       maxChars: 120,
-      echoHeard: true,
-      heardDisplayMs: 2000,
       provider: 'default',
       edgeVoice: 'zh-CN-XiaoxiaoNeural',
       edgeRate: '+0%',

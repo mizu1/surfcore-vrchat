@@ -233,7 +233,7 @@ try {
     assert.deepEqual(ttsRequests, ['第一条并行回复'], '语音开始合成，但文本已经返回');
     assert.equal((await svc.handleAudio({ audio: Buffer.alloc(640), mimeType: 'audio/pcm' })).ok, true);
     const secondAsync = await speakAsync('第二条并行回复');
-    assert.equal(secondAsync.heardShown, true, '回显听到的话不等上一段 TTS');
+    assert.ok(!oscPackets.some((buf) => String(decodeOscMessage(buf).args[0]).startsWith('听到：')), '旧配置开启回显也不会发送识别原文');
     assert.equal(secondAsync.chatbox?.text, '第二条并行回复');
     assert.equal(secondAsync.voice?.queued, true);
     assert.equal(ttsRequests.length, 1, '第二条语音仍在队列中');

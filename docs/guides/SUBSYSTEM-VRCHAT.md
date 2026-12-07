@@ -94,8 +94,6 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
       "device": "CABLE Input",
       "volume": 1,
       "maxChars": 120,
-      "echoHeard": true,
-      "heardDisplayMs": 2000,
       "provider": "default",
       "edgeVoice": "zh-CN-XiaoxiaoNeural",
       "edgeRate": "+0%",
@@ -140,8 +138,6 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | `osc.maxChars` | chatbox 单条上限，默认/最大 144（按 Unicode 码点截断） |
 | `voiceOut.device` | 播放 TTS 的输出设备；默认 `CABLE Input`（VB-Cable 播放端），也可填设备 index |
 | `voiceOut.volume` | 播放音量 0.1~2；默认 1 |
-| `voiceOut.echoHeard` | 回复前单独显示最近一条 ASR「听到：…」（只 chatbox，不念）；默认开 |
-| `voiceOut.heardDisplayMs` | 「听到」停留时间，默认 2000ms；之后才发 AI 回复 |
 | `voiceOut.provider` | `default` = 语音页的本地/云端 TTS；`edge` = 微软 Edge 在线 TTS（免费、无密钥） |
 | `voiceOut.edgeVoice` | Edge 声音，默认 `zh-CN-XiaoxiaoNeural`；也可 `zh-CN-YunxiNeural` / `ja-JP-NanamiNeural` |
 | `voiceOut.edgeRate` / `edgePitch` | Edge 语速/音调，默认 `+0%` / `+0Hz` |
@@ -286,8 +282,7 @@ vrchat_say({ text: "要说的话" })
 ```
 
 - **文本和语音并行**。MCP 返回聊天框结果，语音在后台按顺序播放。合成或播放失败时，设置页显示最近语音错误，日志保留详情。
-- **回复前单独显示听到的话**。默认 `voiceOut.echoHeard=true`。`vrchat_say` 发一条只显示的 `听到：…`，
-  停留 `heardDisplayMs`（默认 2000ms）后再发 AI 回复。这个停留时间独立于语音播放，TTS 只念回复。
+- ASR 转写进入当前会话上下文。`vrchat_say` 的聊天框和语音只输出模型回复。
   设置页可关。
 - **Edge TTS**：`voiceOut.provider=edge` 时直接走微软在线语音，不需要云端包密钥；
   云端 503 时可切到它。需要网络 + `python -m pip install edge-tts imageio-ffmpeg`；

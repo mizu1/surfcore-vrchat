@@ -42,7 +42,6 @@ import {
   shouldAcceptHotkey,
   summarizeVrchatStatus,
   asrHealthUrl,
-  computeHeardDelay,
 } from '../../../src/vrchat-scene.js';
 import { readUnified, writeJsonAtomic } from './store.js';
 import { resolvePersonaFile } from './persona.js';
@@ -166,10 +165,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   const voiceDir = path.join(root, 'voice');
   let voiceState = { lastError: '', lastAt: '', lastDevice: '', lastMs: 0 };
   // 最近一条 ASR 文本：AI 思考慢，回复前单独显示「听到：…」。
-  let pendingHeard = null;
-  let ttsBusyUntil = 0;
   let lastVoiceJob = Promise.resolve();
-  let lastChatboxAt = 0;
   let heartbeatTimer = null;
   let hostTimer = null;
   let disposed = false;
@@ -1098,7 +1094,6 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     try {
       const sent = await sendOscPacket(encodeOscMessage(message.address, message.args));
       pluginLog(`[vrchat] OSC 已发 chatbox：${message.text.slice(0, 60)}${message.truncated ? '…' : ''}`);
-      lastChatboxAt = Date.now();
       return { ok: true, text: message.text, truncated: message.truncated, chars: message.chars, bytes: sent.bytes };
     } catch (error) {
       const code = String(error?.code || 'vrchat.osc-send-failed');
@@ -1181,83 +1176,50 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     if (!spoken) return { ok: false, ignored: true, code: 'vrchat.voice-empty', error: '要念的内容是空的' };
     const provider = config.voiceOut.provider === 'edge' ? 'edge' : 'default';
     const startedAt = Date.now();
-    try {
-      let synth;
-      let voiceName = '';
-      if (provider === 'edge') {
-        // Edge TTS 不依赖语音页的 local/cloud 开关，云端 503 时也能兜底。
-        voiceName = config.voiceOut.edgeVoice || 'zh-CN-XiaoxiaoNeural';
-        synth = await synthesizeEdgeToFile({
-          text: spoken,
-          voice: voiceName,
-          rate: config.voiceOut.edgeRate,
-          pitch: config.voiceOut.edgePitch,
-          proxy: config.voiceOut.edgeProxy,
-          outDir: voiceDir,
-          timeoutMs: 100000,
-          playback: { vendor: earVendor, device: config.voiceOut.device || 'CABLE Input', volume: config.voiceOut.volume },
-        });
-      } else {
-        const tts = voiceTtsSettings();
-        if (!tts.enabled) {
-          return { ok: false, ignored: true, code: 'vrchat.voice-tts-disabled', error: '语音合成未开启（设置 → 语音 → TTS）' };
-        }
-        voiceName = tts.character;
-        synth = await synthesizeToFile({
-          text: spoken,
-          character: tts.character,
-          baseUrl: tts.baseUrl,
-          timeoutMs: tts.timeoutMs,
-          cacheVersion: tts.cacheVersion,
-          outDir: voiceDir,
-        });
-      }
-      // 上一段 TTS 大概什么时候结束；下一段「听到：…」要等它。
-      if (!synth.played) ttsBusyUntil = Date.now() + (Number(synth.durationMs) || 2000) + 150;
-      const played = synth.played || await runVoicePlayback(synth.path);
-      voiceState = { lastError: '', lastAt: nowIso(), lastDevice: played.device, lastMs: played.ms };
-      const firstAudio = synth.played ? `，流式首块 ${played.firstAudioMs}ms` : '';
-      pluginLog(`[vrchat] ${provider === 'edge' ? 'Edge ' : ''}语音已播放：${spoken.slice(0, 40)}…（${played.device || '未知设备'}，播放 ${played.ms}ms，总计 ${Date.now() - startedAt}ms${firstAudio}）`);
-      return {
-        ok: true,
-        provider,
+    let synth;
+    let voiceName = '';
+    if (provider === 'edge') {
+      // Edge TTS 不依赖语音页的 local/cloud 开关，云端 503 时也能兜底。
+      voiceName = config.voiceOut.edgeVoice || 'zh-CN-XiaoxiaoNeural';
+      synth = await synthesizeEdgeToFile({
+        text: spoken,
         voice: voiceName,
-        durationMs: synth.durationMs,
-        device: played.device,
-        ms: played.ms,
-        cached: synth.cached === true,
-        ...(synth.played ? { firstAudioMs: played.firstAudioMs } : {}),
-      };
-    } finally {
-      ttsBusyUntil = Date.now() + 100;
-    }
-  }
-
-  /** 回复前单独显示「听到：…」。只有同步调用会等上一段语音。 */
-  async function announceHeard(heardText, { waitForVoice }) {
-    const message = `听到：${String(heardText || '').trim()}`;
-    if (message === '听到：') return { ok: false, code: 'vrchat.heard-empty', error: '没有可显示的听到内容' };
-    const start = Date.now();
-    if (waitForVoice) {
-      let timer;
-      await Promise.race([lastVoiceJob, new Promise((resolve) => { timer = setTimeout(resolve, 15000); })]);
-      clearTimeout(timer);
-      const delay = computeHeardDelay({
-        now: Date.now(),
-        ttsBusyUntil,
-        lastChatboxAt,
-        fallbackMs: 2000,
-        maxWaitMs: Math.max(0, 15000 - (Date.now() - start)),
+        rate: config.voiceOut.edgeRate,
+        pitch: config.voiceOut.edgePitch,
+        proxy: config.voiceOut.edgeProxy,
+        outDir: voiceDir,
+        timeoutMs: 100000,
+        playback: { vendor: earVendor, device: config.voiceOut.device || 'CABLE Input', volume: config.voiceOut.volume },
       });
-      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    } else {
+      const tts = voiceTtsSettings();
+      if (!tts.enabled) {
+        return { ok: false, ignored: true, code: 'vrchat.voice-tts-disabled', error: '语音合成未开启（设置 → 语音 → TTS）' };
+      }
+      voiceName = tts.character;
+      synth = await synthesizeToFile({
+        text: spoken,
+        character: tts.character,
+        baseUrl: tts.baseUrl,
+        timeoutMs: tts.timeoutMs,
+        cacheVersion: tts.cacheVersion,
+        outDir: voiceDir,
+      });
     }
-    const waitedMs = Date.now() - start;
-    if (waitedMs > 0) pluginLog(`[vrchat] 「听到」等待上一段 TTS/消息 ${waitedMs}ms`);
-    const sent = await sendChatbox(message);
-    if (!sent.ok) return { ...sent, waitedMs, heldMs: 0 };
-    const heldMs = Math.min(5000, Math.max(0, Number(config.voiceOut.heardDisplayMs) || 0));
-    if (heldMs > 0) await new Promise((resolve) => setTimeout(resolve, heldMs));
-    return { ...sent, waitedMs, heldMs };
+    const played = synth.played || await runVoicePlayback(synth.path);
+    voiceState = { lastError: '', lastAt: nowIso(), lastDevice: played.device, lastMs: played.ms };
+    const firstAudio = synth.played ? `，流式首块 ${played.firstAudioMs}ms` : '';
+    pluginLog(`[vrchat] ${provider === 'edge' ? 'Edge ' : ''}语音已播放：${spoken.slice(0, 40)}…（${played.device || '未知设备'}，播放 ${played.ms}ms，总计 ${Date.now() - startedAt}ms${firstAudio}）`);
+    return {
+      ok: true,
+      provider,
+      voice: voiceName,
+      durationMs: synth.durationMs,
+      device: played.device,
+      ms: played.ms,
+      cached: synth.cached === true,
+      ...(synth.played ? { firstAudioMs: played.firstAudioMs } : {}),
+    };
   }
 
   async function speak({ text, waitForVoice = true } = {}) {
@@ -1265,24 +1227,11 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     if (!config.enabled) return disabledResult();
     const say = String(text ?? '').trim();
     if (!say) return { ok: false, code: 'vrchat.empty-text', error: '要发的话是空的', hint: '传一段非空文本' };
-    let heardShown = false;
-    let heardText = '';
-    const pending = pendingHeard;
-    const heard = config.voiceOut.echoHeard !== false ? pending : null;
-    const backgroundVoice = waitForVoice ? null : playVoice(say, { waitForVoice: false });
-    if (heard && Date.now() - Number(heard.at || 0) <= 180000 && String(heard.text || '').trim()) {
-      heardText = String(heard.text).trim();
-      const display = await announceHeard(heardText, { waitForVoice });
-      heardShown = display.ok === true;
-      if (heardShown && pendingHeard === pending) pendingHeard = null;
-      if (!heardShown) pluginLog('[vrchat] 「听到」显示失败（不阻断回复）：', display.error || display.code || '未知');
-    }
-    const [chatbox, voice] = await Promise.all([sendChatbox(say), backgroundVoice ?? playVoice(say)]);
-    if (chatbox.ok === true && pendingHeard === pending) pendingHeard = null;
+    const [chatbox, voice] = await Promise.all([sendChatbox(say), playVoice(say, { waitForVoice })]);
     if (chatbox.ok !== true) {
-      return { ok: false, code: chatbox.code, error: chatbox.error, hint: chatbox.hint, chatbox, voice, heardShown, heardText };
+      return { ok: false, code: chatbox.code, error: chatbox.error, hint: chatbox.hint, chatbox, voice };
     }
-    return { ok: true, text: say, chatbox, voice, heardShown, heardText };
+    return { ok: true, text: say, chatbox, voice };
   }
 
   async function testVoice(text = '你好，我是 SurfCore 的 VRChat 语音测试。') {
@@ -1661,8 +1610,6 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       return { ok: false, code: 'vrchat.not-running', error: 'VRChat 没在运行', hint: '启动游戏后再发语音；或先调用 /attach' };
     }
     const cfg = maybeReloadConfig();
-    // 新语音进来：旧的“听到”不能再被下一次回复引用。
-    pendingHeard = null;
     // 截图与转写并行：先按下快门，避免 ASR 跑了 8 秒后画面已经变了。
     const shotPromise = cfg.asr.autoScreenshot
       ? capture({ target: 'vrchat', requireForeground: true })
@@ -1741,8 +1688,6 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     }
 
     try {
-      const heardText = String(transcription.text || transcription.segments.at(-1)?.text || '').trim().slice(0, 200);
-      pendingHeard = heardText ? { text: heardText, at: Date.now() } : null;
       const sent = await sendPromptNow({ reason: 'voice', text, image: shot });
       pluginLog(`[vrchat] 语音识别完成：${asr.result.segments.length} 段 / ${cfg.asr.diarization ? `${asr.result.speakers.length} 位说话人` : '单路转写'} / ${asr.latencyMs}ms，已送进会话${shot ? '（含截图）' : '（无截图）'}`);
       return {
@@ -1755,7 +1700,6 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
         shotError,
       };
     } catch (error) {
-      pendingHeard = null;
       const code = String(error?.code || 'vrchat.prompt-failed');
       const message = String(error?.message ?? error).slice(0, 240);
       lastError = `${message}${error?.hint ? `｜${error.hint}` : ''}`;
