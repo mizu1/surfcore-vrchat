@@ -4211,6 +4211,8 @@ Get-NetUDPEndpoint -LocalPort 9000    # 应看到 VRChat PID
 
 2026-12-08 更新：Edge 缓存未命中时增量解码 MP3，向设备播放 PCM 的同时写入 WAV 缓存。`vrchat_say` 等聊天框发出即返回，语音独立排队。评估延迟要分别看 DSH 分派、聊天框发送、首块音频和播放结束。见 [流式播放案例](cases/2026-12-08-vrchat-edge-tts-stream.md)。
 
+如果聊天框发出前仍卡约 30 秒，检查 VRChat 的 `agents` 目录实际解析到哪个 Git 根。DSH 会在工具执行前等待该工作区的 Git 快照，目录被上级仓库覆盖时会扫描整个上级仓库。专用目录使用空 Git 边界并忽略运行文件，现有会话在新建后重新解析 Git 根。见 [快照案例](cases/2026-12-08-vrchat-workspace-snapshot.md)。
+
 **现象**
 - 云端语音包「测试连接/合成」报 `HTTP 503`；此时 VRChat 的 `vrchat_say` 语音也失败（只发 chatbox）。
 - 需要不填密钥、能立刻用的 TTS 兜底。

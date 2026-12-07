@@ -8,6 +8,7 @@
 // 不碰真实 ~/.dsh：在 import 之前把 DSH_HOME/USERPROFILE 指到临时目录。
 // 不启 PowerShell：config.autoDetect=false，只测 attach/say/会话事件。
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import dgram from 'node:dgram';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -22,6 +23,8 @@ const ok = (cond, label) => {
 };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vrchat-service-'));
+const runGit = (cwd, args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
+runGit(tmp, ['init', '--quiet', '--template=']);
 process.env.DSH_HOME = tmp;
 process.env.USERPROFILE = tmp;
 process.env.HOME = tmp;
@@ -84,6 +87,13 @@ try {
   ok(fs.existsSync(path.join(tmp, 'surfcore', 'vrchat', 'host.json')), '写 host.json（注入器发现文件）');
 
   const attached = await svc.attach({ pid: 1234 });
+  const agentsDir = path.join(tmp, 'surfcore', 'vrchat', 'agents');
+  fs.writeFileSync(path.join(agentsDir, 'runtime-sample.txt'), 'test only', 'utf8');
+  assert.equal(fs.realpathSync(runGit(agentsDir, ['rev-parse', '--show-toplevel'])), fs.realpathSync(agentsDir));
+  assert.equal(runGit(agentsDir, ['check-ignore', 'runtime-sample.txt']), 'runtime-sample.txt');
+  assert.equal(runGit(agentsDir, ['ls-tree', '-r', 'HEAD']), '', '空基线不包含文件');
+  assert.match(runGit(tmp, ['add', '--dry-run', '--all', '--', 'surfcore/vrchat/agents']), /surfcore\/vrchat\/agents/);
+  ok(runGit(agentsDir, ['ls-files']).length === 0 && runGit(tmp, ['ls-files']).length === 0, 'VRChat 的 Git 根只到专用目录，运行文件被忽略且索引为空');
   ok(attached.ok === true && attached.active === true && attached.pid === 1234, 'attach 后状态活跃');
   ok(created.length === 1, '只建一条会话');
   ok(created[0].agentPreset === 'vrchat', '会话挂 vrchat preset（不是默认/QQ preset）');

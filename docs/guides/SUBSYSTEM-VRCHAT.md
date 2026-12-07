@@ -270,6 +270,8 @@ with urllib.request.urlopen(req, timeout=180) as response:
 
 ### 4.3 说话：OSC chatbox + TTS 到虚拟麦克风
 
+如果 VRChat 会话目录位于上级 Git 仓库内，Surfcore 会为专用 `agents` 目录创建空 Git 边界，并忽略其中的运行文件。DSH 的工作区快照只检查这个专用目录。已存在的 DSH 会话会缓存原 Git 根，新 VRChat 会话加载新的边界。
+
 模型通过 MCP 工具 `mcp__vrchat__vrchat_say` 说话：
 
 ```text

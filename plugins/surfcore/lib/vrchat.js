@@ -53,6 +53,7 @@ import { synthesizeToFile } from '../../../src/voice-tts.js';
 import { synthesizeEdgeToFile } from '../../../src/edge-tts.js';
 import { buildChatboxMessage, buildTypingMessage, encodeOscMessage } from '../../../src/vrchat-osc.js';
 import { createVrchatMotion } from '../../../src/vrchat-motion.js';
+import { isolateVrchatWorkspace } from './vrchat-workspace.js';
 import { PLUGIN_ROOT } from './paths.js';
 
 const RUNTIME_DIR = path.join(PLUGIN_ROOT, 'runtime');
@@ -382,9 +383,14 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
 
   async function ensureWorkspace() {
     if (workspaceId) return workspaceId;
+    ensureDirs();
+    try {
+      if (await isolateVrchatWorkspace(agentsDir)) pluginLog('[vrchat] 已隔离会话工作区的 Git 快照范围');
+    } catch (error) {
+      pluginLog('[vrchat] 会话工作区 Git 隔离失败：', String(error?.message ?? error).slice(0, 240));
+    }
     const wsController = service('workspaceController');
     if (!wsController?.create) return '';
-    ensureDirs();
     try {
       const value = await wsController.create({ path: agentsDir });
       const workspace = value?.workspace ?? value?.data?.workspace ?? value;

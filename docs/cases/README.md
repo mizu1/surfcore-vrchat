@@ -6,6 +6,7 @@
 
 | 日期 | 案例 | 一句话 | 版本 |
 | --- | --- | --- | --- |
+| 2026-12-08 | [VRChat 工具等待 Git 快照](2026-12-08-vrchat-workspace-snapshot.md) | 隔离 DSH 的工作区快照范围 | 待发布 |
 | 2026-12-08 | [VRChat Edge TTS 边合成边播放](2026-12-08-vrchat-edge-tts-stream.md) | 逐块解码 Edge 音频并记录工具分派耗时 | 待发布 |
 | 2026-12-08 | [Qwen3-ASR 接收原始 WAV 返回 HTTP 400](2026-12-08-vrchat-qwen-asr-multipart.md) | llama.cpp 转写端点需要表单 `file` 字段 | 待发布 |
 | 2026-12-07 | [VRChat 自然语言动作](2026-12-07-vrchat-ardy-motion.md) | ARDY 推理 URL、`vrchat_perform` 与 GlassVR/OSC 单次播放 | 待发布 |
