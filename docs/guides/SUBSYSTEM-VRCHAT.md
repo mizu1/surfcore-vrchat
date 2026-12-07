@@ -1,7 +1,6 @@
-# VRChat 子系统（第一步：看见世界）
+# VRChat 子系统
 
-> 状态：**实验 / 第一步**（2026-11-08）。只做“看见”：进程接入、新会话、提示词、截图。
-> 语音输入/输出、chatbox 播报、OSC 控制、世界名解析尚未接入。
+> 状态：**实验**。支持场景观察、语音输入与输出、角色移动和自然语言动作生成。
 > 案例与完整逻辑：[`../cases/2026-11-08-vrchat-vision-step1.md`](../cases/2026-11-08-vrchat-vision-step1.md)。
 
 ## 1. 它能做什么
@@ -14,6 +13,7 @@
 | **听到语音** | VRChat 侧一句话结束，POST `/vrchat-api/asr` | 调兼容 ASR 得到“谁、什么时间、说了什么”（说话人可选）→ 作为上下文 + 同时截一张游戏画面 → 送进会话 |
 | **听游戏里的人说话** | VRChat 进程存在时自动启动「耳朵」 | WASAPI Loopback 录扬声器输出 → VAD 切句 → 自动 POST `/asr`；不需要麦克风 |
 | **在游戏里说话** | 模型调用 `mcp__vrchat__vrchat_say` | OSC `/chatbox/input` 打印到聊天框 + TTS 播放到 CABLE Input（虚拟麦克风）；语音失败忽略 |
+| **生成并表演动作** | 模型调用 `mcp__vrchat__vrchat_perform` | ARDY 生成一段动作，SurfCore 经 GlassVR 和 OSC 播放一次，再平滑回到起始姿势 |
 | **每轮知道自己在 VRChat** | 每一轮提示词 | 注入【VRChat 现场】：PID/窗口/前台、能看什么、看不到什么、这一轮为什么被叫醒 |
 | **外部注入器** | 本地令牌接口 | `/attach` `/say` `/asr` `/observe` `/hotkey` `/events` `/status` |
 
@@ -40,6 +40,7 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | 运行状态 | 接入开关、游戏 PID/前台、当前会话、监视器、热键、截图参数、最近错误 |
 | 操作 | **测试截图**（页内预览）、**开新对话**（同一进程强制换会话）、**重启监视器**（改热键后用）、**打开截图目录** |
 | 接入设置 | 启用接入 / 自动检测（带「重启」badge）、P 热键开关/单字符键/节流、截图目标/宽度/格式/质量/要求前台、回复上限、主人私聊提示、只读 preset |
+| 动作生成 | ARDY 推理服务 URL、重定向身高、测试推理服务和本机播放器 |
 | 失败显示 | 截图失败会显示 `code + error + 下一步`；不会只写 console |
 
 - `enabled` / `autoDetect` 改完需要**重启 DSH**；热键 key 改完点「重启监视器」；截图/回复/提示参数 5 秒内热生效。
@@ -105,6 +106,10 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
       "enabled": true,
       "url": "http://127.0.0.1:8765",
       "timeoutMs": 30000
+    },
+    "motion": {
+      "url": "",
+      "height": 1.70
     }
   }
 }
@@ -143,6 +148,8 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | `move.enabled` | 是否允许 AI 请求角色移动/跟随；默认开 |
 | `move.url` | 执行层地址，默认 `http://127.0.0.1:8765`；只允许回环地址（防 SSRF） |
 | `move.timeoutMs` | 单次移动 HTTP 超时，默认 30000 |
+| `motion.url` | ARDY HTTP(S) 服务地址。留空停用。可以填 base URL，也可填以 `/generate` 结尾的地址 |
+| `motion.height` | 重定向身高，默认 1.70 米。使用全身追踪校准时的身高 |
 
 > ⚠️ **P 是“截获”而不是“旁听”**：监视器只在 VRChat 位于前台时用 Windows `RegisterHotKey` 注册 P，
 > 所以按 P 不会同时打开 VRChat 的表情菜单/其它 P 键功能；离开游戏立刻注销，其它程序里打 P 正常。
@@ -328,6 +335,17 @@ mcp__vrchat__vrchat_move
 - 设置页 **角色移动（外部执行层）**：开关、URL、测试服务、急停；不会轮询执行层。
 - 换执行层（内存注入/视觉/其它）只改 URL 和适配映射，AI 工具与对话协议不变。
 
+### 4.5 自然语言动作（ARDY）
+
+1. 在推理机的 ARDY Python 环境中，从 `ardy-0.5b-infer` 运行 `python motion_server.py`。默认地址为 `http://127.0.0.1:7880`。跨机器使用时，ARDY 服务的 `--host` 指向推理机的局域网地址。两端进程读取同一个 `ARDY_MOTION_TOKEN`，令牌只写入各自的进程环境。
+2. 在运行 DSH 的机器上，用 SurfCore 的 Python 安装 NumPy。默认是 PATH 中的 `python.exe`，自定义解释器由 `vrchat.ear.python` 指定。用该解释器运行 `python -m pip install numpy`。
+3. 启动 GlassVR、SteamVR 和 VRChat VR 模式，开启 VRChat 的 OSC，完成 FBT 校准。校准后关闭参考项目的鼠标模拟器（`run.py`）及独立动作播放器，让 SurfCore 使用 GlassVR 的姿态通道。默认端口为头部 9100、右手 9101、左手 9102。身体追踪使用设置里的 VRChat OSC 地址和端口，默认 `127.0.0.1:9000`。
+4. 在 **SurfCore → VRChat → 动作生成** 填 URL，保存后点击「测试动作服务」。在 VRChat 会话中说「挥挥右手，持续三秒」。地址和身高在下一次请求生效，首次加载新版工具和预设需要重启 DSH。
+
+测试按钮检查 `GET /health` 的 `ardy-motion/1` 协议及本机播放器依赖。实际表演时，插件用 `POST /generate` 发送动作描述和秒数，接收 SOMA77 NPZ 并本机重定向。工具支持 1–10 秒，默认 4 秒。播放完成返回发送的帧数，游戏内的动作效果以画面为准。局域网推理端只接收本次动作描述、时长和生成参数。
+
+外部本机调用使用 `POST /dsh-surfcore/vrchat-api/motion`、现有 `x-vrchat-token` 和 JSON 请求体，例如 `{"prompt":"A person waves with their right hand","duration":3}`。忙碌、HTTP/协议错误、缺少依赖和无效动作以 `code`、`error`、`hint` 返回。
+
 ## 5. 本地接口（给仓库外的 VRChat 注入器）
 
 发现文件：`~/.dsh/surfcore/vrchat/host.json`
@@ -358,6 +376,7 @@ mcp__vrchat__vrchat_move
 | POST | `/asr` | 原始音频字节（`audio/wav` / PCM）；`?sampleRate=&channels=&speaker=&isTarget=&confidence=`：转写 + 截图 + 送进会话 |
 | POST | `/observe` | `{target?, requireForeground?}`：截图 base64（MCP 也用这条） |
 | POST | `/hotkey` | `{key?}`：等价于用户按 P |
+| POST | `/motion` | `{prompt, duration?}`，生成并播放一段 ARDY 动作 |
 | POST | `/reload` | 重读 `vrchat` 配置段（不重启监视器） |
 
 示例：
