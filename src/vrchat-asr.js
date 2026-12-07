@@ -62,8 +62,12 @@ export function normalizeAsrResult(payload, limits = {}) {
     : [];
   const speakers = [...new Set(declaredSpeakers.length ? declaredSpeakers : segments.map((s) => s.speaker).filter(Boolean))];
 
-  let text = clip(source.text, maxChars);
-  let truncatedText = String(source.text ?? '').trim().length > maxChars;
+  let rawText = String(source.text ?? '').trim();
+  if (source.type === 'transcript.text.done') {
+    rawText = rawText.replace(/^language\s+[^<>\r\n]+<asr_text>/i, '').trimStart();
+  }
+  let text = clip(rawText, maxChars);
+  let truncatedText = rawText.length > maxChars;
   if (!text) text = clip(segments.map((s) => s.text).join(' '), maxChars);
   if (text.length >= maxChars && !truncatedText) {
     // 上游 text 正好卡在上限：无法判断是否还有，标成截断更安全。

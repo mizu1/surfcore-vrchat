@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { decodeOscMessage } from '../src/vrchat-osc.js';
@@ -39,6 +40,7 @@ fs.writeFileSync(path.join(tmp, 'surfcore', 'config.json'), JSON.stringify({
 }), 'utf8');
 
 const { createVrchatService } = await import('../plugins/surfcore/lib/vrchat.js');
+const { createVrchatApiService } = await import('../plugins/surfcore/lib/vrchat-api.js');
 
 const prompts = [];
 const promptSignals = [];
@@ -173,6 +175,73 @@ try {
   ok(String(caught?.hint || '').includes('setup-dsh.mjs'), 'hint 指向 setup-dsh.mjs');
   ok(bad.status().lastError.includes('preset'), '失败写进 status.lastError（用户在 /status 看得到）');
   bad.dispose();
+
+  console.log('## 6.5 MCP 文本独立于语音队列');
+  const configPath = path.join(tmp, 'surfcore', 'config.json');
+  const rawConfig = fs.readFileSync(configPath, 'utf8');
+  const parallelConfig = JSON.parse(rawConfig);
+  let releaseTts;
+  const ttsGate = new Promise((resolve) => { releaseTts = resolve; });
+  const ttsRequests = [];
+  const api = createVrchatApiService({ vrchat: svc, stateDir: path.join(tmp, 'surfcore') });
+  const httpServer = http.createServer(async (req, res) => {
+    if (req.url === '/v1/speak/file') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const { text } = JSON.parse(body);
+      ttsRequests.push(text);
+      await ttsGate;
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ detail: `${text} 测试失败` }));
+    } else if (req.url === '/v1/audio/transcriptions') {
+      req.resume();
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ text: '下一句输入' }));
+    } else {
+      await api.handle(req, res, new URL(req.url, 'http://127.0.0.1'));
+    }
+  });
+  await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${httpServer.address().port}`;
+  parallelConfig.socialV2 = { voice: { tts: { enabled: true, route: 'local', endpoints: { local: base } } } };
+  parallelConfig.vrchat.asr = { enabled: true, url: `${base}/v1/audio/transcriptions`, autoScreenshot: false };
+  parallelConfig.vrchat.voiceOut = { provider: 'default', echoHeard: true, heardDisplayMs: 0 };
+  fs.writeFileSync(configPath, JSON.stringify(parallelConfig), 'utf8');
+  svc.reloadConfig();
+  const speakAsync = async (text) => {
+    const res = await fetch(`${base}/dsh-surfcore/vrchat-api/speak`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-vrchat-token': svc.token() },
+      body: JSON.stringify({ text, waitForVoice: false }),
+      signal: AbortSignal.timeout(3000),
+    });
+    return res.json();
+  };
+  try {
+    const firstAsync = await speakAsync('第一条并行回复');
+    assert.equal(firstAsync.voice?.queued, true);
+    assert.deepEqual(ttsRequests, ['第一条并行回复'], '语音开始合成，但文本已经返回');
+    assert.equal((await svc.handleAudio({ audio: Buffer.alloc(640), mimeType: 'audio/pcm' })).ok, true);
+    const secondAsync = await speakAsync('第二条并行回复');
+    assert.equal(secondAsync.heardShown, true, '回显听到的话不等上一段 TTS');
+    assert.equal(secondAsync.chatbox?.text, '第二条并行回复');
+    assert.equal(secondAsync.voice?.queued, true);
+    assert.equal(ttsRequests.length, 1, '第二条语音仍在队列中');
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    ok(oscPackets.some((buf) => decodeOscMessage(buf).args[0] === '第二条并行回复'), 'TTS 尚未完成时 UDP 已收到第二条文本');
+    releaseTts();
+    const expectedError = '第二条并行回复 测试失败';
+    const deadline = Date.now() + 3000;
+    while (!svc.status().voiceOut.lastError.includes(expectedError) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.deepEqual(ttsRequests, ['第一条并行回复', '第二条并行回复']);
+    ok(svc.status().voiceOut.lastError.includes(expectedError), '后台任务按序执行并在状态页显示失败');
+  } finally {
+    releaseTts();
+    await new Promise((resolve) => httpServer.close(resolve));
+    fs.writeFileSync(configPath, rawConfig, 'utf8');
+  }
 
   console.log('## 7. enabled=false：接口一律拒绝，不给“关掉了还能悄悄开”的后门');
   fs.writeFileSync(path.join(tmp, 'surfcore', 'config.json'), JSON.stringify({ vrchat: { enabled: false } }), 'utf8');

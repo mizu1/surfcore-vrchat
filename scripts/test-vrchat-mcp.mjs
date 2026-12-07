@@ -37,7 +37,7 @@ const server = http.createServer((req, res) => {
         ok: true,
         text: '你好',
         chatbox: { ok: true, text: '你好', truncated: false, chars: 2 },
-        voice: { ok: false, ignored: true, code: 'vrchat.voice-tts-disabled', error: '语音合成未开启' },
+        voice: { queued: true },
       }));
       return;
     }
@@ -115,9 +115,10 @@ try {
   const said = await client.callTool({ name: 'vrchat_say', arguments: { text: '你好' } });
   const saidText = said.content?.find((block) => block.type === 'text')?.text || '';
   ok(said.isError !== true && saidText.includes('已发到 VRChat chatbox'), 'say 成功返回 chatbox 结果');
-  ok(saidText.includes('语音没播') && saidText.includes('已忽略'), '语音失败被忽略，不拖垮 chatbox');
+  ok(saidText.includes('语音已提交后台处理') && !saidText.includes('已播放'), '后台语音状态不提前宣称已播放');
   const sayRequest = requests.find((item) => item.url.endsWith('/speak'));
-  ok(sayRequest?.method === 'POST' && JSON.parse(sayRequest.body || '{}').text === '你好', 'say 把 text 透传到 /speak');
+  assert.equal(sayRequest?.method, 'POST');
+  assert.deepEqual(JSON.parse(sayRequest.body), { text: '你好', waitForVoice: false }, 'say 请求异步语音');
 
   const followed = await client.callTool({ name: 'vrchat_move', arguments: { action: 'follow', name: 'Alice' } });
   const followedText = followed.content?.find((block) => block.type === 'text')?.text || '';

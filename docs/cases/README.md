@@ -6,6 +6,8 @@
 
 | 日期 | 案例 | 一句话 | 版本 |
 | --- | --- | --- | --- |
+| 2026-12-08 | [VRChat Edge TTS 边合成边播放](2026-12-08-vrchat-edge-tts-stream.md) | 逐块解码 Edge 音频并记录工具分派耗时 | 待发布 |
+| 2026-12-08 | [Qwen3-ASR 接收原始 WAV 返回 HTTP 400](2026-12-08-vrchat-qwen-asr-multipart.md) | llama.cpp 转写端点需要表单 `file` 字段 | 待发布 |
 | 2026-12-07 | [VRChat 自然语言动作](2026-12-07-vrchat-ardy-motion.md) | ARDY 推理 URL、`vrchat_perform` 与 GlassVR/OSC 单次播放 | 待发布 |
 | 2026-11-06 | [多模型重建索引（本地/云端多选）](2026-11-06-multi-model-index-picker.md) | 弹窗多选；已有索引标注；本地走 runtime、云端直连；不改 active provider | 待发布 |
 | 2026-11-06 | [向量记忆库：最近记录 + 语义搜索](2026-11-06-vector-memory-library.md) | 只读记忆库；最近 30 条 + 一句话搜旧事；默认隐藏敏感 | 待发布 |

@@ -163,6 +163,7 @@ export const DEFAULT_UNIFIED = {
     asr: {
       enabled: true,
       url: 'http://127.0.0.1:8099/v1/audio/transcriptions',
+      requestFormat: 'raw',
       timeoutMs: 180000,
       autoScreenshot: true,
       diarization: true,

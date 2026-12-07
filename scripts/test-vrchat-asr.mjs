@@ -50,6 +50,15 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify({ text: '', segments: [], speakers: [], duration: 2 }));
       return;
     }
+    if (mode === 'multipart') {
+      if (!req.headers['content-type']?.startsWith('multipart/form-data; boundary=')) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: 'expected multipart audio' }));
+        return;
+      }
+      res.end(JSON.stringify({ type: 'transcript.text.done', text: 'language Chinese<asr_text>各位好。' }));
+      return;
+    }
     res.end(JSON.stringify({
       text: '各位好，今天的会议主要讨论路线图。技术团队这边有个风险。',
       segments: [
@@ -135,6 +144,24 @@ try {
   }
   ok(!text.includes('【画面】'), 'autoScreenshot=false 时不提画面');
   ok(prompts[0].content.length === 1, 'autoScreenshot=false 时不带图片块');
+
+  console.log('## 2.1 llama.cpp 表单上传');
+  const configFile = path.join(tmp, 'surfcore', 'config.json');
+  const rawConfig = fs.readFileSync(configFile, 'utf8');
+  const multipartConfig = JSON.parse(rawConfig);
+  multipartConfig.vrchat.asr.requestFormat = 'multipart';
+  multipartConfig.vrchat.asr.diarization = false;
+  fs.writeFileSync(configFile, JSON.stringify(multipartConfig), 'utf8');
+  svc.reloadConfig();
+  mode = 'multipart';
+  const multipart = await svc.transcribeAudio({ audio: wav });
+  const formRequest = requests.at(-1);
+  const form = await new Response(formRequest.body, { headers: { 'content-type': formRequest.contentType } }).formData();
+  const file = form.get('file');
+  ok(file?.name === 'audio.wav' && file.type === 'audio/wav' && Buffer.from(await file.arrayBuffer()).equals(wav), 'file 字段包含原样 WAV 和正确的文件类型');
+  ok(multipart.result.text === '各位好。' && multipart.result.segments.length === 0, '移除 Qwen 语言前缀，保留整段转写');
+  fs.writeFileSync(configFile, rawConfig, 'utf8');
+  svc.reloadConfig();
 
   console.log('## 2.5 ASR 返回空：不触发模型回合');
   mode = 'empty';

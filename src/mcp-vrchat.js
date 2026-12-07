@@ -46,7 +46,7 @@ function hostError() {
   };
 }
 
-async function callVrchat(route, { method = 'GET', body = null, timeoutMs = 30000 } = {}) {
+async function callVrchat(route, { method = 'GET', body = null, timeoutMs = 30000, startedAt } = {}) {
   const host = readHost();
   if (!host) throw Object.assign(new Error('VRChat host.json 不存在或缺少 token'), { code: 'vrchat.host-missing' });
   const base = String(host.baseUrl || '').replace(/\/+$/, '');
@@ -57,6 +57,7 @@ async function callVrchat(route, { method = 'GET', body = null, timeoutMs = 3000
     headers: {
       'x-vrchat-token': String(host.token),
       ...(body === null ? {} : { 'content-type': 'application/json' }),
+      ...(startedAt === undefined ? {} : { 'x-vrchat-mcp-start-ms': String(startedAt) }),
     },
     body: body === null ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(Math.max(1000, Number(timeoutMs) || 30000)),
@@ -151,17 +152,19 @@ server.tool(
 server.tool(
   'vrchat_say',
   '在 VRChat 里说话：把 text 打印到 chatbox，并同时调用 SurfCore 的语音模型通过虚拟麦克风播放。'
-    + '语音失败会自动忽略，chatbox 仍然会发出去。要在游戏里回应别人时调用它；不要只在最后输出文字。'
+    + '聊天框发出即返回，语音在后台处理。要在游戏里回应别人时调用它；不要只在最后输出文字。'
     + '文本会按 VRChat chatbox 的 144 字符上限截断（带省略号）。',
   {
     text: z.string().min(1).max(500).describe('要对 VRChat 里说的话，口语、简短；不要 Markdown'),
   },
   async ({ text }) => {
+    const startedAt = Date.now();
     try {
       const data = await callVrchat('/speak', {
         method: 'POST',
-        body: { text: String(text) },
+        body: { text: String(text), waitForVoice: false },
         timeoutMs: 120000,
+        startedAt,
       });
       if (!data || data.ok !== true) {
         const code = String(data?.code || 'vrchat.speak-failed');
@@ -172,9 +175,12 @@ server.tool(
       const chatbox = data.chatbox || {};
       const voice = data.voice || {};
       const clipped = chatbox.truncated ? '（超过 144 字，已截断）' : '';
-      const voiceNote = voice.ok === true
-        ? `语音已播放到 ${voice.device || '虚拟麦克风'}`
-        : `语音没播：${voice.error || voice.code || '未知原因'}（已忽略，不影响 chatbox）`;
+      let voiceNote = '语音已提交后台处理';
+      if (voice.queued !== true) {
+        voiceNote = voice.ok === true
+          ? `语音已播放到 ${voice.device || '虚拟麦克风'}`
+          : `语音没播：${voice.error || voice.code || '未知原因'}（已忽略，不影响 chatbox）`;
+      }
       return {
         content: [{
           type: 'text',

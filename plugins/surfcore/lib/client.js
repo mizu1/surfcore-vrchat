@@ -8063,6 +8063,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
               placeholder: "http://127.0.0.1:8099/v1/audio/transcriptions",
               onChange: (e) => setV(["asr", "url"], e.target.value),
             })),
+          field("ASR 请求格式", "Qwen3-ASR（llama.cpp）的转写接口请选择表单上传", ["asr", "requestFormat"], { kind: "select", options: [["raw", "原始音频"], ["multipart", "表单上传（file 字段）"]] }),
           field("ASR 超时（毫秒）", "默认 180000；长音频/慢机器可加大", ["asr", "timeoutMs"], { kind: "number", min: 5000, max: 600000, step: 5000 }),
           field("收到语音时自动截图", "默认开：语音结束立刻截一张 VRChat 画面，与转写一起交给模型", ["asr", "autoScreenshot"], { kind: "switch" }),
           field("说话人识别（多说话人）", "接口返回 speakers / segments[].speaker 时打开；关闭后按单路转写，prompt 不再提 S01/S02、也不假设是谁说的", ["asr", "diarization"], { kind: "switch" }),

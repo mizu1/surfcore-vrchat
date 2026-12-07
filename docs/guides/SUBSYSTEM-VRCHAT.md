@@ -128,6 +128,7 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | `asr.url` | 任意兼容 ASR 的完整转写端点；只填 `http://127.0.0.1:8099` 会自动补 `/v1/audio/transcriptions` |
 | `asr.autoScreenshot` | 收到语音结束时是否自动截一张游戏画面一起给模型（默认开） |
 | `asr.diarization` | 接口是否返回说话人标签；`true` 读 `speakers`/`segments[].speaker`，`false` 按单路转写、prompt 不假设说话人 |
+| `asr.requestFormat` | `raw`（默认）直接发送音频；`multipart` 使用表单的 `file` 字段 |
 | `asr.timeoutMs` | 单次转写超时，默认 180000；长音频/慢机器可加大 |
 | `ear.device` | Loopback 设备 index；空 = 默认扬声器。设置页可枚举选择 |
 | `ear.thresholdDb` | 语音阈值（dBFS），默认 -38；背景音乐大就调高 |
@@ -195,6 +196,8 @@ curl -X POST http://127.0.0.1:8099/v1/audio/transcriptions \
 - 只有 `text` 也能用；`segments`/`speakers` 可选。
 - 路径不必是 `/v1/audio/transcriptions`：设置页填**完整端点**；只填 origin 时才自动补这个默认路径。
 - `/health` 可选；没有 `/health` 的接口，测试按钮会提示“直接转写”，不阻塞保存/使用。
+
+本地 Qwen3-ASR（llama.cpp）可用 `http://127.0.0.1:8080/v1/audio/transcriptions`。在设置页选择「表单上传（file 字段）」并关闭说话人识别。ASR 连接测试仅检查 `/health`，可用实际语音确认转写接口。
 
 **说话人开关**：
 
@@ -274,22 +277,19 @@ vrchat_say({ text: "要说的话" })
   ├─ OSC /chatbox/typing false（先关输入框；输入框打开时 VRChat 会吞掉 input）
   ├─ 等 300ms
   ├─ OSC /chatbox/input [text, true]（官方 wiki 的 2 参数；最多 144 字，超出截断）
-  └─ 同步（并行）合成 TTS（voiceOut.provider）：
-       ├─ default：socialV2.voice.tts（voxd 8765 / 云端 8767）→ WAV
-       └─ edge：runtime/vrchat-edge-tts.py（edge-tts + imageio-ffmpeg）→ WAV
-       → runtime/vrchat-voice.py → pyaudiowpatch 播放到 CABLE Input
-       → VRChat 麦克风选 CABLE Output 就能“听到”
+  └─ 同时跑 TTS（voiceOut.provider）：
+       ├─ default：语音页服务 → 完整 WAV → pyaudiowpatch 播放
+       └─ edge：MP3 分块 → FFmpeg 边解码边写 CABLE Input，同时存 WAV 缓存
+       → VRChat 通过 CABLE Output 收音，MCP 在聊天框发出后返回
 ```
 
-- **语音失败只忽略**：TTS 未开启、voxd 没起、设备找不到、播放报错，都只记 `status.voiceOut.lastError` 和日志；
-  chatbox 仍然发出去，MCP 返回里会写“语音没播（已忽略）”。
-- **回复前单独显示听到的话**：默认 `voiceOut.echoHeard=true`。`vrchat_say` 先等上一段 TTS 结束
-  （结束时间未知就按上一条 chatbox +2s 兜底），发一条**只显示、不念**的 chatbox `听到：…`；
-  停留 `heardDisplayMs`（默认 2000ms）后再发 AI 回复。这样别人知道它在接哪句，TTS 只念回复。
+- **文本和语音并行**。MCP 返回聊天框结果，语音在后台按顺序播放。合成或播放失败时，设置页显示最近语音错误，日志保留详情。
+- **回复前单独显示听到的话**。默认 `voiceOut.echoHeard=true`。`vrchat_say` 发一条只显示的 `听到：…`，
+  停留 `heardDisplayMs`（默认 2000ms）后再发 AI 回复。这个停留时间独立于语音播放，TTS 只念回复。
   设置页可关。
 - **Edge TTS**：`voiceOut.provider=edge` 时直接走微软在线语音，不需要云端包密钥；
   云端 503 时可切到它。需要网络 + `python -m pip install edge-tts imageio-ffmpeg`；
-  设置页可选声音/语速/音调/代理。
+  设置页可选声音/语速/音调/代理。缓存已有完整 WAV 时直接播放。
 - VRChat 侧设置：
   1. 打开 **OSC**（默认端口 9000）；
   2. 麦克风选 **CABLE Output**（VB-Audio Virtual Cable）；
@@ -372,7 +372,7 @@ mcp__vrchat__vrchat_move
 | GET | `/events?since=N&wait=ms` | 增量取 AI 回复（默认立即返回；`wait` 最长 30s 长轮询） |
 | POST | `/attach` | `{pid, force?}`：附着进程（不同 PID = 开新对话；`force` = 同 PID 也重开） |
 | POST | `/say` | `{text}`：把一段话送进 VRChat 会话（接 ASR 时用） |
-| POST | `/speak` | `{text}`：发 chatbox + 尝试 TTS 到虚拟麦克风；语音失败 `voice.ok:false, ignored:true` |
+| POST | `/speak` | `{text}` 发 chatbox 并返回最终尝试播放结果。MCP 传 `waitForVoice:false`，聊天框发出即返回，`voice.queued:true` 表示语音已进后台队列 |
 | POST | `/asr` | 原始音频字节（`audio/wav` / PCM）；`?sampleRate=&channels=&speaker=&isTarget=&confidence=`：转写 + 截图 + 送进会话 |
 | POST | `/observe` | `{target?, requireForeground?}`：截图 base64（MCP 也用这条） |
 | POST | `/hotkey` | `{key?}`：等价于用户按 P |

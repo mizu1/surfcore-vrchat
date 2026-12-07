@@ -45,6 +45,7 @@ export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
   asr: Object.freeze({
     enabled: true,
     url: 'http://127.0.0.1:8099/v1/audio/transcriptions',
+    requestFormat: 'raw',
     timeoutMs: 180000,
     // 收到语音结束时，顺手截一张 VRChat 画面一起交给模型。
     autoScreenshot: true,
@@ -196,6 +197,7 @@ export function normalizeVrchatConfig(raw = {}) {
     asr: {
       enabled: boolOr(asr.enabled, DEFAULT_VRCHAT_CONFIG.asr.enabled),
       url: normalizeAsrUrl(asr.url, DEFAULT_VRCHAT_CONFIG.asr.url),
+      requestFormat: asr.requestFormat === 'multipart' ? 'multipart' : DEFAULT_VRCHAT_CONFIG.asr.requestFormat,
       timeoutMs: intIn(asr.timeoutMs, DEFAULT_VRCHAT_CONFIG.asr.timeoutMs, 5000, 600000),
       autoScreenshot: boolOr(asr.autoScreenshot, DEFAULT_VRCHAT_CONFIG.asr.autoScreenshot),
       diarization: boolOr(asr.diarization, DEFAULT_VRCHAT_CONFIG.asr.diarization),

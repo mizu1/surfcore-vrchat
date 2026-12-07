@@ -27,7 +27,8 @@ function edgeKey({ text, voice, rate, pitch, cacheVersion }) {
 }
 
 /**
- * @returns {Promise<{path:string,durationMs:number,cached:boolean,voice:string}>}
+ * Cache hits return a WAV for playback. With playback options, a cache miss
+ * also plays the decoded audio as it arrives and returns the playback result.
  */
 export async function synthesizeEdgeToFile({
   text,
@@ -38,6 +39,7 @@ export async function synthesizeEdgeToFile({
   outDir,
   timeoutMs = 60000,
   cacheVersion = 0,
+  playback = null,
 } = {}) {
   const say = String(text ?? '').trim();
   if (!say) throw new Error('要合成的内容是空的');
@@ -56,11 +58,12 @@ export async function synthesizeEdgeToFile({
   const args = [
     '-u', HELPER,
     '--voice', spokenVoice,
-    '--rate', String(rate || '+0%'),
-    '--pitch', String(pitch || '+0Hz'),
+    `--rate=${rate || '+0%'}`,
+    `--pitch=${pitch || '+0Hz'}`,
     '--out', file,
   ];
   if (proxy) args.push('--proxy', String(proxy));
+  if (playback) args.push('--play', '--vendor', playback.vendor, '--device', playback.device, '--volume', String(playback.volume));
 
   const result = await new Promise((resolve, reject) => {
     const child = spawn(pythonExe(), args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -108,5 +111,6 @@ export async function synthesizeEdgeToFile({
     durationMs: Number(result.durationMs) || wavDurationMs(fs.readFileSync(file)),
     cached: false,
     voice: spokenVoice,
+    ...(playback ? { played: { device: result.device, ms: result.ms, firstAudioMs: result.firstAudioMs } } : {}),
   };
 }

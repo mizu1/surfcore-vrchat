@@ -4209,6 +4209,8 @@ Get-NetUDPEndpoint -LocalPort 9000    # 应看到 VRChat PID
 
 ## #133（2026-11-08）云端 503 兜底：VRChat 语音输出加 Edge TTS
 
+2026-12-08 更新：Edge 缓存未命中时增量解码 MP3，向设备播放 PCM 的同时写入 WAV 缓存。`vrchat_say` 等聊天框发出即返回，语音独立排队。评估延迟要分别看 DSH 分派、聊天框发送、首块音频和播放结束。见 [流式播放案例](cases/2026-12-08-vrchat-edge-tts-stream.md)。
+
 **现象**
 - 云端语音包「测试连接/合成」报 `HTTP 503`；此时 VRChat 的 `vrchat_say` 语音也失败（只发 chatbox）。
 - 需要不填密钥、能立刻用的 TTS 兜底。

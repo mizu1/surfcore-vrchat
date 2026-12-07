@@ -284,6 +284,14 @@ export function apply(ctx) {
     version: VERSION,
   });
   const vrchatApi = createVrchatApiService({ vrchat, stateDir: STATE_DIR, pluginLog });
+  ctx.on('tools/pre-execute', (exec, next) => {
+    if (exec.name === 'mcp__vrchat__vrchat_say') pluginLog('[vrchat] DSH 已进入说话工具的执行前处理');
+    return next();
+  }, { prepend: true });
+  ctx.on('tools/execute', (exec, next) => {
+    if (exec.name === 'mcp__vrchat__vrchat_say') pluginLog('[vrchat] DSH 开始分派说话工具');
+    return next();
+  }, { prepend: true });
 
   // ── 组件更新（2026-10-26 用户要求）──────────────────────────────────────
   // 检查 SurfCore 本体 + 语音包 + 桌宠 + 未来登记的扩展：只读 git fetch，更新只允许 --ff-only。
