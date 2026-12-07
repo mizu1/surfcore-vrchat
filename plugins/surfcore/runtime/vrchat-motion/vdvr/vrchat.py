@@ -26,29 +26,31 @@ class VrchatOsc:
         self.tracker_packets = 0
 
     # ------------------------------------------------------------------ low level
-    def send(self, address: str, *args: object) -> None:
+    def send(self, address: str, *args: object) -> bool:
         if not self.enabled:
-            return
+            return False
         try:
             self._sock.sendto(encode(address, *args), self.address)
         except OSError:
-            pass
+            return False
+        return True
 
     # ------------------------------------------------------------------ tracking
     def tracker(self, slot: int, position: tuple[float, float, float], euler: tuple[float, float, float]) -> None:
-        self.send(
+        position_sent = self.send(
             f"/tracking/trackers/{slot}/position",
             float(position[0]),
             float(position[1]),
             float(position[2]),
         )
-        self.send(
+        rotation_sent = self.send(
             f"/tracking/trackers/{slot}/rotation",
             float(euler[0]),
             float(euler[1]),
             float(euler[2]),
         )
-        self.tracker_packets += 1
+        if position_sent and rotation_sent:
+            self.tracker_packets += 2
 
     def head(self, position: tuple[float, float, float], euler: tuple[float, float, float]) -> None:
         """Optional head reference: aligns OSC space with VRChat's head bone."""

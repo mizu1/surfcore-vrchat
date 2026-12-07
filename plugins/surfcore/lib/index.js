@@ -2937,6 +2937,10 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { ${writeOut('$
         json(res, 200, await vrchat.moveControl(body || {}));
         return;
       }
+      if (suffix === '/motion-test') {
+        json(res, 200, await vrchat.testMotion());
+        return;
+      }
       if (suffix === '/attach') {
         const result = await vrchat.attach({ force: true });
         json(res, result.ok === false ? 409 : 200, result);

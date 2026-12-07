@@ -73,7 +73,8 @@ const server = new McpServer({
   instructions:
     '你在 VRChat 里通过眼睛看世界。想看清眼前就调用 vrchat_observe；它只截 VRChat 游戏窗口，'
     + '不能截桌面/其它程序。默认要求游戏在前台；不在前台时会返回可操作的错误。先看再描述，不要编造画面。'
-    + '要说话就用 vrchat_say：它会把 text 打印到 chatbox，并尝试用 TTS 从虚拟麦克风播放；语音失败自动忽略。',
+    + '要说话就用 vrchat_say：它会把 text 打印到 chatbox，并尝试用 TTS 从虚拟麦克风播放；语音失败自动忽略。'
+    + '要让角色挥手、鞠躬或跳舞时用 vrchat_perform，把自然语言动作描述交给 ARDY 生成与播放。',
 });
 
 server.tool(
@@ -235,6 +236,34 @@ server.tool(
       const code = String(error?.code || 'vrchat.move-failed');
       if (code === 'vrchat.host-missing') return hostError();
       return { content: [{ type: 'text', text: `移动请求失败：${String(error?.message ?? error).slice(0, 300)}（${code}）\n下一步：确认插件已加载、8765 服务在运行，再试一次。` }], isError: true };
+    }
+  },
+);
+
+server.tool(
+  'vrchat_perform',
+  '让 VRChat 角色挥手、鞠躬、跳舞或表演其它动作。用自然语言描述要做的动作，英文通常更适合 ARDY。'
+    + '生成并播放一次，等角色回到起始姿势后返回。一次只执行一段动作。',
+  {
+    prompt: z.string().trim().min(1).max(500).describe('一段简短的动作描述，例如 A person waves with their right hand'),
+    duration: z.number().min(1).max(10).optional().describe('动作时长（秒），默认 4'),
+  },
+  async (args) => {
+    try {
+      const data = await callVrchat('/motion', { method: 'POST', body: args, timeoutMs: 110000 });
+      if (data?.ok !== true) {
+        const code = data?.code || 'vrchat.motion-failed';
+        const message = data?.error || '动作请求失败';
+        const hint = data?.hint || '检查 SurfCore 的动作生成设置，再试一次';
+        return { content: [{ type: 'text', text: `${message}（${code}）\n下一步：${hint}` }], isError: true };
+      }
+      return { content: [{ type: 'text', text: `动作姿态已发送到 GlassVR 和 VRChat OSC，${data.frames} 帧，约 ${data.seconds} 秒。发送完成后播放器已回到起始姿势。` }] };
+    } catch (error) {
+      if (error?.code === 'vrchat.host-missing') return hostError();
+      return {
+        content: [{ type: 'text', text: '动作请求未返回结果（vrchat.motion-host）。\n下一步：确认 DSH 插件仍在运行，检查游戏内是否已经播放，再决定是否重试。' }],
+        isError: true,
+      };
     }
   },
 );

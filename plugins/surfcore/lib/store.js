@@ -25,6 +25,7 @@ import { DEFAULT_MEMORY_CARD_CONFIG, normalizeMemoryCardConfig } from '../../../
 import { DEFAULT_VECTOR_MEMORY_CONFIG, normalizeVectorMemoryConfig } from '../../../src/vector-memory.js';
 import { normalizeCardMode } from '../../../src/share-mode.js';
 import { normalizeClockText, normalizeWindow } from '../tools/lib/time-window.mjs';
+import { DEFAULT_VRCHAT_CONFIG } from '../../../src/vrchat-scene.js';
 
 export const MASK = '********';
 
@@ -202,6 +203,7 @@ export const DEFAULT_UNIFIED = {
       url: 'http://127.0.0.1:8765',
       timeoutMs: 30000,
     },
+    motion: { ...DEFAULT_VRCHAT_CONFIG.motion },
   },
   extensions: { enabled: true, disabled: [] },
   platforms: {

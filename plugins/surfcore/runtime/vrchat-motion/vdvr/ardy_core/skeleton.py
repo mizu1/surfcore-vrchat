@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 
@@ -96,14 +97,13 @@ class SomaMotion:
         return np.any(flags[:, :3] if side == "Left" else flags[:, 3:], axis=1)
 
 
-def load_motion(path: str | Path, *, allow_pickle: bool = True) -> SomaMotion:
+def load_motion(path: str | Path | BinaryIO, *, allow_pickle: bool = True) -> SomaMotion:
     """Load an ARDY ``motion.npz`` (or any npz with the same fields)."""
-    path = Path(path)
     with np.load(path, allow_pickle=allow_pickle) as data:
-        return _decode_motion(data, path)
+        return _decode_motion(data, str(path) if isinstance(path, (str, Path)) else "stdin")
 
 
-def _decode_motion(data, path: Path) -> SomaMotion:
+def _decode_motion(data, source: str) -> SomaMotion:
     keys = set(data.files)
 
     fps = float(np.asarray(data["fps"]).reshape(-1)[0]) if "fps" in keys else 30.0
@@ -152,7 +152,7 @@ def _decode_motion(data, path: Path) -> SomaMotion:
         foot_contacts=foot_contacts,
         fps=fps if fps > 0 else 30.0,
         text=text,
-        source=str(path),
+        source=source,
         local_rotations=local,
     )
     _validate(motion)

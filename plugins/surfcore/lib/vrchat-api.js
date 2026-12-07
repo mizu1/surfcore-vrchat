@@ -193,6 +193,15 @@ export function createVrchatApiService({ vrchat, stateDir, pluginLog = () => {} 
       return;
     }
 
+    if (req.method === 'POST' && suffix === '/motion') {
+      try {
+        json(res, 200, await vrchat.performMotion(body));
+      } catch {
+        fail(res, 500, 'vrchat.motion-failed', '插件无法执行动作请求', '重新加载插件，确认 VRChat 动作设置后再试');
+      }
+      return;
+    }
+
     if (req.method === 'POST' && suffix === '/hotkey') {
       try {
         const result = await vrchat.hotkey(String(body.key || '').trim() || undefined);
@@ -231,7 +240,7 @@ export function createVrchatApiService({ vrchat, stateDir, pluginLog = () => {} 
       return;
     }
 
-    fail(res, 404, 'vrchat.unknown-route', `未知 VRChat 接口：${suffix}`, '支持 /health /status /events /attach /say /hotkey /observe /reload');
+    fail(res, 404, 'vrchat.unknown-route', `未知 VRChat 接口：${suffix}`, '支持 /health /status /events /attach /say /speak /asr /move /motion /hotkey /observe /reload');
   }
 
   function hostFilePath() {

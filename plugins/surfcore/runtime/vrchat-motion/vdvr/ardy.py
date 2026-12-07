@@ -28,6 +28,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from typing import BinaryIO
 
 import numpy as np
 
@@ -87,7 +88,7 @@ class ArdySource:
 
     def __init__(
         self,
-        motion_path: str | Path,
+        motion_path: str | Path | BinaryIO,
         height: float = 1.70,
         profile: str = "standard",
         *,

@@ -91,6 +91,7 @@ export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
     url: 'http://127.0.0.1:8765',
     timeoutMs: 30000,
   }),
+  motion: Object.freeze({ url: '', height: 1.70 }),
 });
 
 function isPlainObject(value) {
@@ -167,6 +168,8 @@ export function normalizeVrchatConfig(raw = {}) {
   const osc = isPlainObject(source.osc) ? source.osc : {};
   const voiceOut = isPlainObject(source.voiceOut) ? source.voiceOut : {};
   const move = isPlainObject(source.move) ? source.move : {};
+  const motion = isPlainObject(source.motion) ? source.motion : {};
+  const height = Number(motion.height);
   const key = String(hotkey.key ?? DEFAULT_VRCHAT_CONFIG.hotkey.key).trim().toUpperCase();
   return {
     enabled: boolOr(source.enabled, DEFAULT_VRCHAT_CONFIG.enabled),
@@ -229,6 +232,10 @@ export function normalizeVrchatConfig(raw = {}) {
       enabled: boolOr(move.enabled, DEFAULT_VRCHAT_CONFIG.move.enabled),
       url: normalizeMoveUrl(move.url, DEFAULT_VRCHAT_CONFIG.move.url),
       timeoutMs: intIn(move.timeoutMs, DEFAULT_VRCHAT_CONFIG.move.timeoutMs, 3000, 120000),
+    },
+    motion: {
+      url: typeof motion.url === 'string' ? motion.url.trim() : DEFAULT_VRCHAT_CONFIG.motion.url,
+      height: height >= 1 && height <= 2.5 ? height : DEFAULT_VRCHAT_CONFIG.motion.height,
     },
   };
 }

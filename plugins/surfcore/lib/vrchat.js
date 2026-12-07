@@ -52,6 +52,7 @@ import { buildPersonaIdentity, personaNameFromCard } from '../../../src/persona-
 import { synthesizeToFile } from '../../../src/voice-tts.js';
 import { synthesizeEdgeToFile } from '../../../src/edge-tts.js';
 import { buildChatboxMessage, buildTypingMessage, encodeOscMessage } from '../../../src/vrchat-osc.js';
+import { createVrchatMotion } from '../../../src/vrchat-motion.js';
 import { PLUGIN_ROOT } from './paths.js';
 
 const RUNTIME_DIR = path.join(PLUGIN_ROOT, 'runtime');
@@ -129,6 +130,12 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   // 允许在运行中热生效（截图/热键节流/回复长度）。每 5 秒最多读一次盘。
   let lastConfigReadAt = 0;
   const tracker = createVrchatProcessTracker();
+  const motion = createVrchatMotion({
+    getConfig: reloadConfig,
+    getPid: () => tracker.snapshot().pid,
+    pythonExe,
+    playerPath: path.join(RUNTIME_DIR, 'vrchat-motion', 'play.py'),
+  });
   let state = {
     version: 1,
     active: false,
@@ -1760,6 +1767,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
 
   function dispose() {
     disposed = true;
+    motion.dispose();
     stopEar();
     try { if (restartTimer) clearTimeout(restartTimer); } catch {}
     restartTimer = null;
@@ -1810,6 +1818,8 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     listVoiceDevices,
     moveControl,
     testMove,
+    testMotion: motion.test,
+    performMotion: motion.perform,
     capture,
     hotkey: handleHotkey,
     eventsSince,

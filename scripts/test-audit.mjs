@@ -214,6 +214,7 @@ const tests = [
   'test-vrchat-asr.mjs',
   // VRChat 角色移动适配层：假执行层断言动作→HTTP 映射、409/关闭；不操作真实角色。
   'test-vrchat-move.mjs',
+  'test-vrchat-motion.mjs',
   // VRChat MCP 行为：spawn 真实 stdio server + 本机假插件，断言 image 块、code/hint 透传、status。
   'test-vrchat-mcp.mjs',
   // 插件 → 核心模块的引用一致性（PITFALLS #68）：`?rev=` 必须三处一致、不许裸引用，

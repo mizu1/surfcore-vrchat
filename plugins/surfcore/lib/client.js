@@ -7841,6 +7841,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
       const [voiceDevices, setVoiceDevices] = useState(null);
       const [voiceMsg, setVoiceMsg] = useState("");
       const [moveInfo, setMoveInfo] = useState(null);
+      const [motionInfo, setMotionInfo] = useState(null);
       const [err, setErr] = useState("");
       const [busy, setBusy] = useState("");
       const cfg = unified?.vrchat && typeof unified.vrchat === "object" ? unified.vrchat : {};
@@ -7978,6 +7979,17 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
         const r = await api("/vrchat/move", { method: "POST", body: { action: "stop" } });
         return r;
       }, "✓ 已发急停");
+      const testMotion = async () => {
+        setBusy("motion-test");
+        setMotionInfo(null);
+        try {
+          setMotionInfo(await api("/vrchat/motion-test", { method: "POST", body: {} }));
+        } catch (error) {
+          setMotionInfo({ ok: false, error: error.message, code: error.code, hint: error.hint });
+        } finally {
+          setBusy("");
+        }
+      };
       useEffect(() => { void loadVoiceDevices(); }, []);
 
       const kv = (key, value) => h("div", { className: "qbw-kv", key }, h("span", null, key), h("span", null, value));
@@ -8184,6 +8196,19 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
             : null,
           h("div", { className: "qbw-hint", style: { marginTop: "4px" } },
             "执行层忙（409）或窗口失焦时请求会失败，AI 会收到 code/hint；跟随时先 locate/scout 拿名字。"),
+          h("div", { className: "qbw-group" }, "动作生成"),
+          field("ARDY 推理服务 URL", "使用 motion_server.py 的地址。留空停用动作生成", ["motion", "url"],
+            { kind: "text", placeholder: "http://127.0.0.1:7880" }),
+          field("动作重定向身高（米）", "与 VRChat 全身追踪校准使用的身高一致", ["motion", "height"],
+            { kind: "number", min: 1, max: 2.5, step: 0.01 }),
+          h("div", { className: "qbw-actions" },
+            h(Btn, { kind: "qbw-btn2", disabled: !!busy || !!dirty, onClick: testMotion, title: dirty ? "先保存再测试" : "检查 ARDY 服务和本机播放器依赖" },
+              busy === "motion-test" ? "检测中…" : "测试动作服务")),
+          motionInfo ? h("div", { className: motionInfo.ok ? "qbw-hint" : "qbw-err", style: { whiteSpace: "pre-wrap" } },
+            motionInfo.ok
+              ? `ARDY 已就绪（${motionInfo.latencyMs}ms），本机播放器可用。`
+              : `${motionInfo.error || "动作服务不可用"}${motionInfo.code ? `（${motionInfo.code}）` : ""}${motionInfo.hint ? `\n下一步：${motionInfo.hint}` : ""}`) : null,
+          h("div", { className: "qbw-hint" }, "启动 GlassVR 和 SteamVR、进入 VRChat 的 VR 模式、打开 OSC 并完成全身追踪校准。然后在 VRChat 会话里说「挥挥右手」。"),
           h("div", { className: "qbw-group" }, "说话与隐私"),
           field("单条回复上限（字）", "默认 180；会念出来的场景要短", ["replyMaxChars"], { kind: "number", min: 20, max: 600, step: 10 }),
           field("主人私聊提示", "主人在 VRChat 时，QQ 主人私聊提示词带一句场景说明；群聊永远不加", ["noticeInPrivateChat"], { kind: "switch" }),
