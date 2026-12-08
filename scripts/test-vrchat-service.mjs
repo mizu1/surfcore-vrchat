@@ -28,6 +28,12 @@ runGit(tmp, ['init', '--quiet', '--template=']);
 process.env.DSH_HOME = tmp;
 process.env.USERPROFILE = tmp;
 process.env.HOME = tmp;
+const qqRoot = path.join(tmp, 'qq');
+const qqConfigPath = path.join(qqRoot, 'config.json');
+fs.mkdirSync(path.join(qqRoot, 'src'), { recursive: true });
+fs.writeFileSync(path.join(qqRoot, 'src', 'bridge.js'), '', 'utf8');
+fs.writeFileSync(qqConfigPath, '{}', 'utf8');
+process.env.SURFCORE_ROOT = qqRoot;
 fs.mkdirSync(path.join(tmp, 'surfcore'), { recursive: true });
 const oscSocket = dgram.createSocket('udp4');
 await new Promise((resolve) => oscSocket.bind(0, '127.0.0.1', resolve));
@@ -193,13 +199,15 @@ try {
   let releaseTts;
   const ttsGate = new Promise((resolve) => { releaseTts = resolve; });
   const ttsRequests = [];
+  const ttsCharacters = [];
   const api = createVrchatApiService({ vrchat: svc, stateDir: path.join(tmp, 'surfcore') });
   const httpServer = http.createServer(async (req, res) => {
     if (req.url === '/v1/speak/file') {
       let body = '';
       for await (const chunk of req) body += chunk;
-      const { text } = JSON.parse(body);
+      const { text, character } = JSON.parse(body);
       ttsRequests.push(text);
+      ttsCharacters.push(character);
       await ttsGate;
       res.writeHead(503, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ detail: `${text} 测试失败` }));
@@ -247,6 +255,22 @@ try {
     }
     assert.deepEqual(ttsRequests, ['第一条并行回复', '第二条并行回复']);
     ok(svc.status().voiceOut.lastError.includes(expectedError), '后台任务按序执行并在状态页显示失败');
+
+    const cloudConfig = { socialV2: { voice: { tts: {
+      enabled: true, route: 'cloud', character: 'configured-cloud', endpoints: { local: 'http://127.0.0.1:1', cloud: base },
+    } } } };
+    fs.writeFileSync(qqConfigPath, `\uFEFF${JSON.stringify(cloudConfig)}`, 'utf8');
+    const cloudReply = await svc.testVoice('桥接配置中的云端语音');
+    assert.equal(ttsRequests.at(-1), '桥接配置中的云端语音', 'VRChat 请求桥接配置选定的云端地址');
+    assert.equal(ttsCharacters.at(-1), 'configured-cloud', '桥接设置优先于统一配置中的旧值');
+    assert.ok(cloudReply.error.includes('桥接配置中的云端语音 测试失败'));
+
+    cloudConfig.socialV2.voice.tts.enabled = false;
+    fs.writeFileSync(qqConfigPath, JSON.stringify(cloudConfig), 'utf8');
+    const disabledVoice = await svc.testVoice('不应发起合成');
+    assert.equal(ttsRequests.length, 3);
+    assert.equal(disabledVoice.code, 'vrchat.voice-tts-disabled');
+    assert.ok(disabledVoice.hint && svc.status().voiceOut.lastError.includes('语音合成未开启'));
   } finally {
     releaseTts();
     await new Promise((resolve) => httpServer.close(resolve));

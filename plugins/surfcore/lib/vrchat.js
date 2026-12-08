@@ -43,7 +43,7 @@ import {
   summarizeVrchatStatus,
   asrHealthUrl,
 } from '../../../src/vrchat-scene.js';
-import { readUnified, writeJsonAtomic } from './store.js';
+import { readJson as readConfigJson, readUnified, writeJsonAtomic } from './store.js';
 import { resolvePersonaFile } from './persona.js';
 import { memoryCardPromptBlock } from './memory-card.js';
 import { readCurrentCharacter, readPersonaLayerText } from '../../../src/character-persona.js';
@@ -53,7 +53,7 @@ import { synthesizeEdgeToFile } from '../../../src/edge-tts.js';
 import { buildChatboxMessage, buildTypingMessage, encodeOscMessage } from '../../../src/vrchat-osc.js';
 import { createVrchatMotion } from '../../../src/vrchat-motion.js';
 import { isolateVrchatWorkspace } from './vrchat-workspace.js';
-import { PLUGIN_ROOT } from './paths.js';
+import { PLUGIN_ROOT, QQ_CONFIG } from './paths.js';
 
 const RUNTIME_DIR = path.join(PLUGIN_ROOT, 'runtime');
 const WATCH_SCRIPT = path.join(RUNTIME_DIR, 'vrchat-watch.ps1');
@@ -1104,18 +1104,16 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   function voiceTtsSettings() {
-    const cfg = readUnified()?.config ?? {};
-    const v = cfg?.socialV2?.voice ?? {};
-    const t = v?.tts ?? {};
+    // 「语音」设置写入桥接配置。统一配置中的旧字段只作为兼容来源。
+    const t = readConfigJson(QQ_CONFIG, {})?.socialV2?.voice?.tts
+      ?? readUnified().config?.socialV2?.voice?.tts
+      ?? {};
     const route = ['local', 'cloud'].includes(String(t.route)) ? String(t.route) : 'local';
-    const endpoints = {
-      local: String(t.endpoints?.local || 'http://127.0.0.1:8765'),
-      cloud: String(t.endpoints?.cloud || 'http://127.0.0.1:8767'),
-    };
+    const endpoint = route === 'cloud' ? 'http://127.0.0.1:8767' : t.baseUrl || 'http://127.0.0.1:8765';
     return {
       enabled: t.enabled === true,
       route,
-      baseUrl: endpoints[route] || String(t.baseUrl || 'http://127.0.0.1:8765'),
+      baseUrl: String(t.endpoints?.[route] || endpoint),
       timeoutMs: Math.min(180000, Math.max(3000, Number(t.timeoutMs) || 60000)),
       character: String(t.character || ''),
       cacheVersion: Number(t.cacheVersion) || 0,
@@ -1162,7 +1160,8 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     const message = String(error?.message ?? error).slice(0, 240);
     voiceState = { ...voiceState, lastError: message, lastAt: nowIso() };
     pluginLog('[vrchat] 语音失败（已忽略，chatbox 不受影响）：', message);
-    return { ok: false, ignored: true, code: String(error?.code || 'vrchat.voice-failed'), error: message };
+    return { ok: false, ignored: true, code: String(error?.code || 'vrchat.voice-failed'), error: message,
+      hint: String(error?.hint || '在「语音」设置里测试当前语音服务，或检查 VRChat 的虚拟麦克风输出') };
   }
 
   /** 语音失败只记录、不抛：chatbox 是主路径，语音是增强。 */
@@ -1194,7 +1193,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     } else {
       const tts = voiceTtsSettings();
       if (!tts.enabled) {
-        return { ok: false, ignored: true, code: 'vrchat.voice-tts-disabled', error: '语音合成未开启（设置 → 语音 → TTS）' };
+        throw codedError('vrchat.voice-tts-disabled', '语音合成未开启（设置 → 语音 → TTS）', '开启 TTS 后使用 VRChat 语音测试重试');
       }
       voiceName = tts.character;
       synth = await synthesizeToFile({
