@@ -52,6 +52,12 @@ const server = http.createServer((req, res) => {
           res.end(JSON.stringify({ ok: true, action: 'locate', plates: [{ name: 'Alice' }, { name: 'Bob' }] }));
           return;
         }
+        if (input.action === 'status') {
+          res.end(JSON.stringify({ ok: true, task_id: input.taskId, status: 'error', result: {
+            ok: false, message: '目标窗口不在前台', hint: '切回 VRChat 游戏窗口后再试',
+          } }));
+          return;
+        }
         res.end(JSON.stringify({ ok: true, action: input.action, task_id: 'task-1', status: 'running', message: '已提交' }));
         return;
       }
@@ -125,6 +131,10 @@ try {
   ok(followed.isError !== true && followedText.includes('task-1'), 'move follow 返回 task_id');
   const moveRequest = requests.find((item) => item.url.endsWith('/move'));
   ok(moveRequest?.method === 'POST' && JSON.parse(moveRequest.body || '{}').name === 'Alice', 'move 把昵称/动作透传到插件');
+  const moveStatus = await client.callTool({ name: 'vrchat_move', arguments: { action: 'status', taskId: 'task-1' } });
+  const moveStatusText = moveStatus.content[0]?.text || '';
+  ok(moveStatus.isError !== true && moveStatusText.includes('task-1') && moveStatusText.includes('目标窗口不在前台')
+    && moveStatusText.includes('切回 VRChat 游戏窗口'), '按任务查询，显示实际运行失败原因和提示');
   const located = await client.callTool({ name: 'vrchat_move', arguments: { action: 'locate' } });
   const locatedText = located.content?.find((block) => block.type === 'text')?.text || '';
   ok(located.isError !== true && locatedText.includes('Alice') && locatedText.includes('Bob'), 'move locate 列出名字');

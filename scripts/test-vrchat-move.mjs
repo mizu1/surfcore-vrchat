@@ -34,10 +34,13 @@ const server = http.createServer((req, res) => {
       return;
     }
     if (req.url === '/follow') {
-      res.end(JSON.stringify({ ok: true, task_id: 't-follow', status: 'running' }));
+      res.statusCode = 202;
+      const taskId = parsed.name === 'Bad Receipt' ? undefined : 't-follow';
+      res.end(JSON.stringify({ ok: null, task_id: taskId, status: 'running' }));
       return;
     }
     if (req.url === '/scout') {
+      res.statusCode = 202;
       res.end(JSON.stringify({ ok: true, task_id: 't-scout', status: 'running' }));
       return;
     }
@@ -59,6 +62,10 @@ const server = http.createServer((req, res) => {
     }
     if (req.url === '/status') {
       res.end(JSON.stringify({ ok: true, status: 'idle' }));
+      return;
+    }
+    if (req.url === '/status?task_id=t-follow') {
+      res.end(JSON.stringify({ ok: true, task_id: 't-follow', status: 'running', phase: 'searching' }));
       return;
     }
     res.statusCode = 404;
@@ -93,14 +100,26 @@ try {
 
   const followed = await svc.moveControl({ action: 'follow', name: 'Alice', followSeconds: 30 });
   const followReq = requests.find((r) => r.url === '/follow');
-  ok(followed.ok === true && followed.task_id === 't-follow', 'follow 返回 task_id');
-  ok(followReq?.body.wait === false && followReq?.body.name === 'Alice' && followReq?.body.follow_seconds === 30, 'follow 异步 wait=false，参数映射');
+  ok(followed.ok === true && followed.task_id === 't-follow', '旧执行层 HTTP 202 / ok:null 正确提交 follow');
+  ok(followReq?.body.wait === false && followReq?.body.name === 'Alice' && followReq?.body.follow_seconds === 30
+    && followReq?.body.search_route === false, 'follow 异步 wait=false，默认原地搜索');
+
+  await svc.moveControl({ action: 'follow', name: 'Alice', searchRoute: true });
+  ok(requests.at(-1)?.body.search_route === true, '可显式允许路线搜索');
+
+  const scouted = await svc.moveControl({ action: 'scout' });
+  ok(scouted.ok === true && scouted.task_id === 't-scout', '新执行层 HTTP 202 / ok:true 正确提交 scout');
+
+  const badReceipt = await svc.moveControl({ action: 'follow', name: 'Bad Receipt' });
+  ok(badReceipt.ok === false && badReceipt.code === 'vrchat.move-invalid-response' && badReceipt.hint.includes(String(port)), '缺任务 ID 的回执返回明确错误和实际服务地址');
 
   const located = await svc.moveControl({ action: 'locate', maxCrops: 4 });
   ok(located.ok === true && located.plates?.[0]?.name === 'Alice', 'locate 透传名字');
 
   const status = await svc.moveControl({ action: 'status' });
   ok(status.ok === true && status.status === 'idle', 'status 透传任务状态');
+  const task = await svc.moveControl({ action: 'status', taskId: 't-follow' });
+  ok(task.ok === true && task.task_id === 't-follow' && task.phase === 'searching', '按 taskId 查进度');
 
   const busy = await svc.moveControl({ action: 'follow', name: 'Busy' });
   ok(busy.ok === false && busy.code === 'vrchat.move-busy' && String(busy.hint || '').includes('status'), '409 → move-busy + hint');

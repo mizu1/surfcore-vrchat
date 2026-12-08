@@ -198,7 +198,7 @@ server.tool(
 server.tool(
   'vrchat_move',
   '控制 VRChat 角色移动/跟随/转向/停止。插件只把请求转给外部执行层（可能是内存注入或视觉），不关心内部实现。'
-    + '只有你确实想靠近/跟随/转身时才调用，不要每轮都动。follow/scout 是异步任务，先返回 task_id，用 action=status 查。'
+    + '只有你确实想靠近/跟随/转身时才调用，不要每轮都动。follow/scout 返回 task_id，用 action=status 和 taskId 查。'
     + '执行层忙（409）或窗口失焦会返回可行动错误；stop 是急停。',
   {
     action: z.enum(['follow', 'walk', 'turn', 'stop', 'locate', 'scout', 'status']).describe('follow=跟随玩家；walk=走一步；turn=转视角；stop=急停；locate=看名字；scout=侦察附近；status=查任务'),
@@ -209,6 +209,8 @@ server.tool(
     followSeconds: z.number().min(1).max(600).optional().describe('follow 锁上后跟多久，默认 20'),
     forever: z.boolean().optional().describe('follow 一直跟到 stop'),
     searchSeconds: z.number().min(5).max(180).optional().describe('follow 搜索阶段上限，默认 45'),
+    searchRoute: z.boolean().optional().describe('允许 follow 搜索时沿预设路线走动，默认只原地扫视'),
+    taskId: z.string().min(1).max(64).optional().describe('status 查询指定任务，省略则查最近一次'),
     points: z.number().int().min(1).max(8).optional().describe('scout 查几个点位，默认 4'),
     sweepSteps: z.number().int().min(1).max(16).optional().describe('scout 每个点位扫几步，默认 8'),
     maxCrops: z.number().int().min(1).max(24).optional().describe('locate 最多识别多少个名字框，默认 24'),
@@ -223,7 +225,7 @@ server.tool(
       if (!data || data.ok !== true) {
         const code = String(data?.code || 'vrchat.move-failed');
         const message = String(data?.error || '移动请求没有成功');
-        const hint = String(data?.hint || '先 action=status 看执行层，必要时 stop；确认 8765 服务和游戏窗口');
+        const hint = String(data?.hint || '先用 action=status 查执行层，并在 VRChat 设置页核对移动服务地址');
         return { content: [{ type: 'text', text: `移动失败：${message}（${code}）\n下一步：${hint}` }], isError: true };
       }
       const action = String(data.action || args.action || '');
@@ -234,14 +236,19 @@ server.tool(
       }
       const taskId = data.task_id || data.taskId || data.id;
       if (taskId && (action === 'follow' || action === 'scout')) {
-        return { content: [{ type: 'text', text: `已提交 ${action} 任务（task_id=${taskId}，status=${data.status || 'running'}）。稍后用 action=status 查结果；要停就 action=stop。` }] };
+        return { content: [{ type: 'text', text: `已提交 ${action} 任务（task_id=${taskId}）。用 action=status 和 taskId=${taskId} 查进度和结果。` }] };
+      }
+      if (action === 'status') {
+        const state = data.status === 'running' ? (data.phase || data.status) : data.status;
+        const details = [state, taskId ? `task_id=${taskId}` : '', data.result?.message || data.error, data.result?.hint].filter(Boolean).join(' · ');
+        return { content: [{ type: 'text', text: `移动状态：${details || '未知'}` }] };
       }
       const extra = [data.message, data.status, taskId ? `task_id=${taskId}` : ''].filter(Boolean).join(' · ');
       return { content: [{ type: 'text', text: `已执行 ${action}${extra ? `：${extra}` : ''}` }] };
     } catch (error) {
       const code = String(error?.code || 'vrchat.move-failed');
       if (code === 'vrchat.host-missing') return hostError();
-      return { content: [{ type: 'text', text: `移动请求失败：${String(error?.message ?? error).slice(0, 300)}（${code}）\n下一步：确认插件已加载、8765 服务在运行，再试一次。` }], isError: true };
+      return { content: [{ type: 'text', text: `移动请求失败：${String(error?.message ?? error).slice(0, 300)}（${code}）\n下一步：确认插件已加载，并检查 VRChat 设置页的移动服务地址。` }], isError: true };
     }
   },
 );
