@@ -1270,24 +1270,40 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   }
 
   async function callMove(pathname, { method = 'POST', body = null } = {}) {
-    const response = await fetch(moveUrl(pathname), {
-      method,
-      headers: body === null ? { accept: 'application/json' } : { accept: 'application/json', 'content-type': 'application/json' },
-      body: body === null ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(config.move.timeoutMs),
-    });
+    const serviceHint = `检查移动服务 ${config.move.url} 是否正常运行，并查看执行层日志`;
+    let response;
+    try {
+      response = await fetch(moveUrl(pathname), {
+        method,
+        headers: body === null ? { accept: 'application/json' } : { accept: 'application/json', 'content-type': 'application/json' },
+        body: body === null ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(config.move.timeoutMs),
+      });
+    } catch (error) {
+      if (error?.name === 'TimeoutError') {
+        throw codedError('vrchat.move-timeout', `移动服务 ${config.move.url} 响应超时`, '先用 action=status 查询任务是否已提交');
+      }
+      throw codedError('vrchat.move-unreachable', `无法连接移动服务 ${config.move.url}`, serviceHint);
+    }
     let data = null;
     try { data = await response.json(); } catch {}
     if (response.status === 409) {
       throw codedError('vrchat.move-busy', String(data?.message || data?.error || '移动执行层正忙'), '先查 action=status，必要时 action=stop 急停，再重试');
     }
     if (!response.ok) {
-      throw codedError('vrchat.move-http', `移动服务 HTTP ${response.status}${data?.message ? `：${data.message}` : ''}`, '确认 8765 服务在运行、窗口在前台；看服务日志');
+      throw codedError(String(data?.code || 'vrchat.move-http'), `移动服务 HTTP ${response.status}${data?.message ? `：${data.message}` : ''}`, String(data?.hint || serviceHint));
     }
     if (data?.ok === false) {
       throw codedError(String(data.code || 'vrchat.move-failed'), String(data.message || data.error || '移动请求失败'), String(data.hint || '先 action=status 看执行层状态'));
     }
-    return data ?? { ok: true };
+    const accepted = response.status === 202 && (pathname === '/follow' || pathname === '/scout');
+    if (accepted && typeof data?.task_id === 'string' && data.task_id.trim()) {
+      return { ...data, ok: true };
+    }
+    if (accepted || data?.ok !== true) {
+      throw codedError('vrchat.move-invalid-response', `移动服务 ${config.move.url} 返回了无效回执`, serviceHint);
+    }
+    return data;
   }
 
   async function moveControl({ action, ...rest } = {}) {
@@ -1302,7 +1318,12 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
     try {
       let result;
       if (act === 'status') {
-        result = await callMove('/status', { method: 'GET' });
+        const taskId = String(rest.taskId || '').trim();
+        const query = taskId ? `?task_id=${encodeURIComponent(taskId)}` : '';
+        result = await callMove(`/status${query}`, { method: 'GET' });
+        if (taskId && result.task_id !== taskId) {
+          return { ok: false, code: 'vrchat.move-task-mismatch', error: `移动服务未返回任务 ${taskId} 的状态`, hint: '用 action=status 查询最近的任务，或更新移动执行层' };
+        }
       } else if (act === 'locate') {
         const maxCrops = Math.min(24, Math.max(1, Number(rest.maxCrops) || 24));
         result = await callMove('/locate', { body: { max_crops: maxCrops } });
@@ -1317,6 +1338,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
             search_seconds: Math.min(180, Math.max(5, Number(rest.searchSeconds) || 45)),
             follow_seconds: followSeconds,
             forever,
+            search_route: rest.searchRoute === true,
             wait: false,
             timeout: 30,
           },
@@ -1352,11 +1374,11 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
         return { ok: false, code: 'vrchat.move-bad-action', error: `未知移动动作：${act || '（空）'}`, hint: 'action 可选 follow / walk / turn / stop / locate / scout / status' };
       }
       pluginLog(`[vrchat] 移动请求 ${act} → ${config.move.url}`);
-      return { ok: true, action: act, ...result };
+      return { ...result, ok: true, action: act };
     } catch (error) {
       const code = String(error?.code || 'vrchat.move-failed');
       const message = String(error?.message ?? error).slice(0, 300);
-      const hint = String(error?.hint || '确认移动服务在 127.0.0.1:8765 运行；窗口在前台');
+      const hint = String(error?.hint || `检查移动服务 ${config.move.url} 和 VRChat 窗口`);
       pluginLog(`[vrchat] 移动请求失败（${act}）：`, message, `｜${hint}`);
       return { ok: false, code, error: message, hint };
     }
