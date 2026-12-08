@@ -2871,6 +2871,8 @@ Node 读文件后删除；不再解析 stdout。所有「浏览…」共用此�
 - **修法**（0.7.15）：`voice-diagnostics` 分类 + 换路重试 + `voice-errors.log` + 语音页三步自检。
 - **教训**：跨服务的错误必须保留 code/上游 detail，否则“谁的锅”永远靠猜。
 
+VRChat 选择「跟随语音设置」时，`socialV2.voice.tts` 由桥接 `config.json` 提供。只查 DSH 统一配置会漏掉已经保存的云端开关和路由。[修复案例](cases/2026-12-08-vrchat-cloud-tts-config.md)
+
 ## 更新检查/下载押在 github.com 单点
 
 - **现象**：远端已有 v0.7.16，界面只显示「v0.7.13 → 提交 c2205d4」；点更新报 `download.network`；关掉又弹。
