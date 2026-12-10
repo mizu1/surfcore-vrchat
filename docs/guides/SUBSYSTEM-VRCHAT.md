@@ -146,7 +146,6 @@ DSH → 设置 → SurfCore → **VRChat**（排在「桌宠」之后）：
 | `move.url` | 执行层地址，默认 `http://127.0.0.1:8765`；只允许回环地址（防 SSRF） |
 | `move.timeoutMs` | 单次移动 HTTP 超时，默认 30000 |
 | `motion.url` | ARDY HTTP(S) 服务地址。留空停用。可以填 base URL，也可填以 `/generate` 结尾的地址 |
-| `motion.height` | 重定向身高，默认 1.70 米。使用全身追踪校准时的身高 |
 
 > ⚠️ **P 是“截获”而不是“旁听”**：监视器只在 VRChat 位于前台时用 Windows `RegisterHotKey` 注册 P，
 > 所以按 P 不会同时打开 VRChat 的表情菜单/其它 P 键功能；离开游戏立刻注销，其它程序里打 P 正常。
@@ -326,6 +325,8 @@ mcp__vrchat__vrchat_move
 | `locate` | 看当前画面识别名字框，不移动 | 同步，返回 `plates` |
 | `status` | 查当前/最近任务 | 同步 |
 
+省略 `followSeconds` 时，锁定目标后默认跟随 600 秒。`forever: true` 取消跟随计时。
+
 - 执行层同一时刻只跑一个任务；忙时返回 409，插件转成 `vrchat.move-busy` + “先 status/stop”提示。
 - 窗口失焦/服务没起会返回 `vrchat.move-unreachable` / `vrchat.move-http`，都带下一步。
 - **只允许本机回环 URL**：`normalizeMoveUrl` 会拒绝非 `127.0.0.1/localhost/::1`，避免插件变成 SSRF 代理。
@@ -335,11 +336,11 @@ mcp__vrchat__vrchat_move
 ### 4.5 自然语言动作（ARDY）
 
 1. 在推理机的 ARDY Python 环境中，从 `ardy-0.5b-infer` 运行 `python motion_server.py`。默认地址为 `http://127.0.0.1:7880`。跨机器使用时，ARDY 服务的 `--host` 指向推理机的局域网地址。两端进程读取同一个 `ARDY_MOTION_TOKEN`，令牌只写入各自的进程环境。
-2. 在运行 DSH 的机器上，用 SurfCore 的 Python 安装 NumPy。默认是 PATH 中的 `python.exe`，自定义解释器由 `vrchat.ear.python` 指定。用该解释器运行 `python -m pip install numpy`。
-3. 启动 GlassVR、SteamVR 和 VRChat VR 模式，开启 VRChat 的 OSC，完成 FBT 校准。校准后关闭参考项目的鼠标模拟器（`run.py`）及独立动作播放器，让 SurfCore 使用 GlassVR 的姿态通道。默认端口为头部 9100、右手 9101、左手 9102。身体追踪使用设置里的 VRChat OSC 地址和端口，默认 `127.0.0.1:9000`。
-4. 在 **SurfCore → VRChat → 动作生成** 填 URL，保存后点击「测试动作服务」。在 VRChat 会话中说「挥挥右手，持续三秒」。地址和身高在下一次请求生效，首次加载新版工具和预设需要重启 DSH。
+2. 在运行桌面模拟器 `run.py` 的 Python 环境安装 NumPy。桌面模拟器的身高及全身追踪配置也用于动作播放。
+3. 启动 GlassVR、SteamVR 和 VRChat VR 模式，开启 VRChat 的 OSC，完成 FBT 校准。保持新版桌面模拟器运行，由它统一发送头、手和身体姿态。本机动作接收地址默认是 `http://127.0.0.1:7879`。
+4. 在 **SurfCore → VRChat → 动作生成** 填 ARDY URL，保存后点击「测试动作服务」。在 VRChat 会话中说「挥挥右手，持续三秒」。动作期间仍可用鼠标控制视角，结束后手部和身体平滑过渡回桌面姿态。
 
-测试按钮检查 `GET /health` 的 `ardy-motion/1` 协议及本机播放器依赖。实际表演时，插件用 `POST /generate` 发送动作描述和秒数，接收 SOMA77 NPZ 并本机重定向。工具支持 1–10 秒，默认 4 秒。播放完成返回发送的帧数，游戏内的动作效果以画面为准。局域网推理端只接收本次动作描述、时长和生成参数。
+测试按钮分别检查 ARDY 的 `ardy-motion/1` 及桌面模拟器的 `vdvr-desktop-motion/1`。插件用 `POST /generate` 发送动作描述和秒数，把收到的 SOMA77 NPZ 提交给本机桌面模拟器。工具支持 1–10 秒，默认 4 秒，桌面模拟器完成过渡后返回。局域网推理端只接收本次动作描述、时长和生成参数。
 
 外部本机调用使用 `POST /dsh-surfcore/vrchat-api/motion`、现有 `x-vrchat-token` 和 JSON 请求体，例如 `{"prompt":"A person waves with their right hand","duration":3}`。忙碌、HTTP/协议错误、缺少依赖和无效动作以 `code`、`error`、`hint` 返回。
 

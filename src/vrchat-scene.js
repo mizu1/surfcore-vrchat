@@ -25,6 +25,7 @@ export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
   noticeInPrivateChat: true,
   preset: 'vrchat',
   workspaceTitle: 'VRChat',
+  ownerDisplayName: '',
   replyMaxChars: 180,
   capture: Object.freeze({
     target: 'vrchat',
@@ -90,7 +91,7 @@ export const DEFAULT_VRCHAT_CONFIG = Object.freeze({
     url: 'http://127.0.0.1:8765',
     timeoutMs: 30000,
   }),
-  motion: Object.freeze({ url: '', height: 1.70 }),
+  motion: Object.freeze({ url: '' }),
 });
 
 function isPlainObject(value) {
@@ -168,7 +169,6 @@ export function normalizeVrchatConfig(raw = {}) {
   const voiceOut = isPlainObject(source.voiceOut) ? source.voiceOut : {};
   const move = isPlainObject(source.move) ? source.move : {};
   const motion = isPlainObject(source.motion) ? source.motion : {};
-  const height = Number(motion.height);
   const key = String(hotkey.key ?? DEFAULT_VRCHAT_CONFIG.hotkey.key).trim().toUpperCase();
   return {
     enabled: boolOr(source.enabled, DEFAULT_VRCHAT_CONFIG.enabled),
@@ -177,6 +177,9 @@ export function normalizeVrchatConfig(raw = {}) {
     noticeInPrivateChat: boolOr(source.noticeInPrivateChat, DEFAULT_VRCHAT_CONFIG.noticeInPrivateChat),
     preset: String(source.preset ?? DEFAULT_VRCHAT_CONFIG.preset).trim().slice(0, 40) || DEFAULT_VRCHAT_CONFIG.preset,
     workspaceTitle: String(source.workspaceTitle ?? DEFAULT_VRCHAT_CONFIG.workspaceTitle).trim().slice(0, 60) || DEFAULT_VRCHAT_CONFIG.workspaceTitle,
+    ownerDisplayName: typeof source.ownerDisplayName === 'string'
+      ? Array.from(source.ownerDisplayName.replace(/[\r\n\u2028\u2029]+/g, ' ').trim()).slice(0, 80).join('')
+      : DEFAULT_VRCHAT_CONFIG.ownerDisplayName,
     replyMaxChars: intIn(source.replyMaxChars, DEFAULT_VRCHAT_CONFIG.replyMaxChars, 20, 600),
     capture: {
       target: strIn(capture.target, DEFAULT_VRCHAT_CONFIG.capture.target, ['vrchat', 'screen']),
@@ -233,7 +236,6 @@ export function normalizeVrchatConfig(raw = {}) {
     },
     motion: {
       url: typeof motion.url === 'string' ? motion.url.trim() : DEFAULT_VRCHAT_CONFIG.motion.url,
-      height: height >= 1 && height <= 2.5 ? height : DEFAULT_VRCHAT_CONFIG.motion.height,
     },
   };
 }
@@ -399,12 +401,16 @@ export function buildVrchatSceneBlock({
   reason = 'user-text',
   key = 'P',
   now = Date.now(),
+  ownerDisplayName = DEFAULT_VRCHAT_CONFIG.ownerDisplayName,
   replyMaxChars = DEFAULT_VRCHAT_CONFIG.replyMaxChars,
 } = {}) {
   const lines = [];
   lines.push('【VRChat 现场｜这一轮有效】');
   lines.push(`- 你现在在 VRChat 里：一个 VR 世界，不是 QQ，也不是本地终端。现在是 ${localTimeText(now)}。`);
   lines.push(`- 游戏进程 PID ${pid || '未知'}${windowWidth > 0 ? `，窗口 ${windowWidth}×${windowHeight}` : ''}；游戏窗口${foreground ? '正在前台' : '现在不在前台（在后台）'}。`);
+  if (ownerDisplayName) {
+    lines.push(`- 主人在 VRChat 里的显示名是 ${JSON.stringify(ownerDisplayName)}。在画面中找主人时，可以用这个名字比对玩家名牌。`);
+  }
   lines.push('- 你的眼睛只有一个：mcp__vrchat__vrchat_observe 会截一张 VRChat 画面给你。想看就调用它，不要凭想象描述周围。');
   if (!foreground) {
     lines.push('- 现在游戏不在前台：截图会失败（vrchat.not-foreground）。不要硬试；可以先说话，或请主人切回游戏。');

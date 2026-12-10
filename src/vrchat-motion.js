@@ -1,10 +1,8 @@
-import { execFile } from 'node:child_process';
-
 const MAX_NPZ_BYTES = 8 * 1024 * 1024;
 const GENERATION_TIMEOUT_MS = 80000;
 const PLAYER_TIMEOUT_MS = 20000;
 const SERVICE_HINT = '在推理机启动 motion_server.py，检查「设置 → VRChat」中的动作推理地址';
-const PLAYER_HINT = '确认 SurfCore 使用的 Python 能导入 NumPy，然后重试';
+const PLAYER_HINT = '启动新版桌面模拟器 run.py，并确认本机 7879 端口可用';
 
 function failure(kind, error, hint) {
   return { ok: false, code: `vrchat.motion-${kind}`, error, hint };
@@ -75,42 +73,36 @@ async function requestMotion(url, { body, signal }) {
   }
 }
 
-function runPlayer({ playerPath, python, signal, args, bytes }) {
-  // The inference token is needed only by the HTTP client.
-  const env = { ...process.env };
-  delete env.ARDY_MOTION_TOKEN;
-  return new Promise((resolve) => {
-    const child = execFile(python, ['-B', '-E', '-u', playerPath, ...args], {
-      env,
-      signal,
-      timeout: PLAYER_TIMEOUT_MS,
-      maxBuffer: 64 * 1024,
-      windowsHide: true,
-    }, (error, stdout) => {
-      if (signal.aborted) {
-        resolve(failure('cancelled', '动作已取消', '确认 VRChat 与插件在运行后再试'));
-        return;
-      }
-      let result;
-      try { result = JSON.parse(stdout.trim().split(/\r?\n/).at(-1)); } catch {}
-      if (!error && result?.ok === true) {
-        resolve(result);
-      } else if (error?.code === 'ENOENT' || result?.code === 'dependencies') {
-        resolve(failure('python', '本机播放器缺少 Python 或 NumPy', PLAYER_HINT));
-      } else if (result?.code === 'bad-motion') {
-        resolve(failure('bad-clip', 'ARDY 返回了无效的 SOMA77 动作文件', '检查推理服务日志，重新生成一段动作'));
-      } else if (result?.code === 'udp') {
-        resolve(failure('udp', '播放器未能发出 GlassVR 或 OSC 姿态', '检查 GlassVR 端口与 SurfCore 的 OSC 地址后重试'));
-      } else {
-        resolve(failure('player', '本机播放器执行失败或超时', '检查插件播放器文件、Python 环境与 VRChat 的 OSC 设置，再重试'));
-      }
+async function requestDesktop(base, signal, bytes) {
+  const timeout = AbortSignal.timeout(bytes ? PLAYER_TIMEOUT_MS : 3000);
+  try {
+    const res = await fetch(`${base}/${bytes ? 'play' : 'health'}`, {
+      method: bytes ? 'POST' : 'GET',
+      headers: bytes ? { 'content-type': 'application/octet-stream' } : undefined,
+      body: bytes,
+      signal: AbortSignal.any([signal, timeout]),
+      redirect: 'error',
     });
-    child.stdin?.on('error', () => {}); // The player may exit before consuming stdin.
-    child.stdin?.end(bytes);
-  });
+    const data = await readLimited(res, 4096);
+    const result = data && JSON.parse(data);
+    if (result?.code === 'dependencies') return failure('python', '桌面模拟器的 Python 缺少 NumPy', '在运行 run.py 的 Python 环境安装 NumPy');
+    if (!bytes) {
+      if (res.ok && result?.ok === true && result.protocol === 'vdvr-desktop-motion/1') return { ok: true };
+      return failure('desktop-unavailable', '本机桌面模拟器的动作端点未就绪', PLAYER_HINT);
+    }
+    if (res.ok && result?.ok === true && Number.isInteger(result.frames) && result.frames > 0 &&
+        Number.isFinite(result.seconds) && result.seconds >= 0) return { ok: true, frames: result.frames, seconds: result.seconds };
+    if (result?.code === 'bad-motion') return failure('bad-clip', 'ARDY 返回了无效的 SOMA77 动作文件', '检查推理服务日志，重新生成一段动作');
+    if (res.status === 409) return failure('busy', '桌面模拟器正在播放上一段动作', '等上一段动作完成后再试');
+    return failure('player', '桌面模拟器未完成播放', PLAYER_HINT);
+  } catch {
+    if (signal.aborted) return failure('cancelled', '动作请求已取消', '确认 VRChat 与插件在运行后再试');
+    if (timeout.aborted && bytes) return failure('player', '等待桌面模拟器播放超时', PLAYER_HINT);
+    return failure('desktop-unavailable', '无法连接本机桌面模拟器的动作端点', PLAYER_HINT);
+  }
 }
 
-export function createVrchatMotion({ getConfig, getPid, pythonExe, playerPath, play = runPlayer }) {
+export function createVrchatMotion({ getConfig, getPid, desktopUrl = 'http://127.0.0.1:7879' }) {
   const lifetime = new AbortController();
   let busy = false;
 
@@ -136,7 +128,7 @@ export function createVrchatMotion({ getConfig, getPid, pythonExe, playerPath, p
       return failure('not-ready', '地址没有返回就绪的 ARDY 动作协议', SERVICE_HINT);
     }
     const latencyMs = Date.now() - started;
-    const result = await play({ playerPath, python: pythonExe(), signal, args: ['--check'] });
+    const result = await requestDesktop(desktopUrl, signal);
     return result.ok ? { ok: true, latencyMs } : result;
   }
 
@@ -156,6 +148,8 @@ export function createVrchatMotion({ getConfig, getPid, pythonExe, playerPath, p
     busy = true;
     const signal = lifetime.signal;
     try {
+      const desktop = await requestDesktop(desktopUrl, signal);
+      if (!desktop.ok) return desktop;
       const clip = await requestMotion(`${service.base}/generate`, {
         body: { text, duration, steps: 10, seed: 0 },
         signal,
@@ -165,10 +159,7 @@ export function createVrchatMotion({ getConfig, getPid, pythonExe, playerPath, p
       if (getPid() !== pid || !current.enabled || current.motion.url !== config.motion.url) {
         return failure('cancelled', '生成期间 VRChat 进程或动作设置已改变', '确认游戏与设置后重新请求动作');
       }
-      return await play({
-        playerPath, python: pythonExe(), signal, bytes: clip.bytes,
-        args: [`--height=${current.motion.height}`, `--osc-host=${current.osc.host}`, `--osc-port=${current.osc.port}`],
-      });
+      return await requestDesktop(desktopUrl, signal, clip.bytes);
     } finally {
       busy = false;
     }

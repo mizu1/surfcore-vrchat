@@ -46,21 +46,32 @@ let saved = {};
 const playback = [];
 let finishPlayback;
 let notifyPlayback;
+let desktopReady = true;
 const playbackStarted = new Promise((resolve) => { notifyPlayback = resolve; });
+const desktop = http.createServer(async (req, res) => {
+  assert.equal(req.headers.authorization, undefined, '桌面服务不会收到推理鉴权');
+  if (req.url === '/health') {
+    res.end(JSON.stringify({ ok: desktopReady, protocol: 'vdvr-desktop-motion/1' }));
+    return;
+  }
+  assert.equal(req.url, '/play');
+  assert.equal(req.headers['content-type'], 'application/octet-stream');
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const input = Buffer.concat(chunks);
+  playback.push(input);
+  assert.deepEqual(input, bytes);
+  await new Promise((resolve) => {
+    finishPlayback = (result) => { res.end(JSON.stringify(result)); resolve(); };
+    notifyPlayback();
+  });
+});
+desktop.listen(0, '127.0.0.1');
+await once(desktop, 'listening');
 const motion = createVrchatMotion({
   getConfig: () => normalizeVrchatConfig(saved),
   getPid: () => pid,
-  pythonExe: () => 'test-python',
-  playerPath: 'test-player',
-  play: async ({ python, playerPath, args, bytes: input }) => {
-    playback.push({ python, playerPath, args, input });
-    if (!input) return { ok: true };
-    assert.deepEqual(input, bytes);
-    return new Promise((resolve) => {
-      finishPlayback = resolve;
-      notifyPlayback();
-    });
-  },
+  desktopUrl: `http://127.0.0.1:${desktop.address().port}`,
 });
 const api = createVrchatApiService({
   vrchat: { token: () => localToken, performMotion: motion.perform },
@@ -90,12 +101,15 @@ try {
   saved.motion.url = url;
   assert.equal((await motion.test()).ok, true);
   assert.deepEqual(requests, [['GET', '/ardy/health', `Bearer ${token}`, null]]);
-  assert.deepEqual(playback[0].args, ['--check']);
   expectFailure(await (await call({ prompt: '', duration: 11 })).json(), 'bad-input');
   pid = 0;
   expectFailure(await (await call(payload)).json(), 'no-game');
   assert.equal(requests.length, 1);
   pid = 123;
+  desktopReady = false;
+  expectFailure(await (await call(payload)).json(), 'desktop-unavailable');
+  assert.equal(requests.length, 1, '桌面模拟器未就绪时不会触发推理');
+  desktopReady = true;
 
   const pending = call({ ...payload, url: 'http://unused.test', seed: 999 });
   await Promise.race([playbackStarted, pending.then(() => {
@@ -106,7 +120,7 @@ try {
     assert.deepEqual(requests.at(-1), ['POST', '/ardy/generate', `Bearer ${token}`, {
       text: payload.prompt, duration: 2.5, steps: 10, seed: 0,
     }]);
-    assert.deepEqual(playback[1].args, ['--height=1.85', '--osc-host=127.0.0.1', '--osc-port=9000']);
+    assert.deepEqual(playback[0], bytes);
   } finally {
     finishPlayback({ ok: true, frames: 75, seconds: 2.47 });
   }
@@ -123,11 +137,11 @@ try {
   mode = 'ok';
   duringGeneration = () => { pid = 124; };
   expectFailure(await (await call(payload)).json(), 'cancelled');
-  assert.equal(playback.length, 2);
+  assert.equal(playback.length, 1);
   console.log('VRChat motion: auth, health, prompt forwarding, playback lock, error hints and game changes passed');
 } finally {
   motion.dispose();
-  for (const server of [plugin, inference]) {
+  for (const server of [plugin, inference, desktop]) {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   }

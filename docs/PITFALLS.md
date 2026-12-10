@@ -4215,6 +4215,8 @@ Get-NetUDPEndpoint -LocalPort 9000    # 应看到 VRChat PID
 
 如果聊天框发出前仍卡约 30 秒，检查 VRChat 的 `agents` 目录实际解析到哪个 Git 根。DSH 会在工具执行前等待该工作区的 Git 快照，目录被上级仓库覆盖时会扫描整个上级仓库。专用目录使用空 Git 边界并忽略运行文件，现有会话在新建后重新解析 Git 根。见 [快照案例](cases/2026-12-08-vrchat-workspace-snapshot.md)。
 
+桌面模拟器与独立动作播放器使用同一组 GlassVR 和身体 OSC 端口时，两份姿态会交替覆盖。Surfcore 现在只把动作片段交给桌面模拟器，已移除独立姿态发送和重定向副本。见 [动作案例](cases/2026-12-07-vrchat-ardy-motion.md)。
+
 **现象**
 - 云端语音包「测试连接/合成」报 `HTTP 503`；此时 VRChat 的 `vrchat_say` 语音也失败（只发 chatbox）。
 - 需要不填密钥、能立刻用的 TTS 兜底。

@@ -149,6 +149,7 @@ export const DEFAULT_UNIFIED = {
     noticeInPrivateChat: true,
     preset: 'vrchat',
     workspaceTitle: 'VRChat',
+    ownerDisplayName: DEFAULT_VRCHAT_CONFIG.ownerDisplayName,
     replyMaxChars: 180,
     capture: {
       target: 'vrchat',

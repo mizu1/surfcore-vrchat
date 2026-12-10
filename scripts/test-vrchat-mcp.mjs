@@ -131,6 +131,7 @@ try {
   ok(followed.isError !== true && followedText.includes('task-1'), 'move follow 返回 task_id');
   const moveRequest = requests.find((item) => item.url.endsWith('/move'));
   ok(moveRequest?.method === 'POST' && JSON.parse(moveRequest.body || '{}').name === 'Alice', 'move 把昵称/动作透传到插件');
+  ok(JSON.parse(moveRequest?.body || '{}').followSeconds === 600, 'move forwards the 600-second default');
   const moveStatus = await client.callTool({ name: 'vrchat_move', arguments: { action: 'status', taskId: 'task-1' } });
   const moveStatusText = moveStatus.content[0]?.text || '';
   ok(moveStatus.isError !== true && moveStatusText.includes('task-1') && moveStatusText.includes('目标窗口不在前台')

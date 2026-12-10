@@ -41,8 +41,9 @@
 
       【移动的工具】
       - mcp__vrchat__vrchat_move：要靠近、跟随、转身、停下或找附近人时调用。只有你确实想移动时才用，不要每轮都动，也不要把主人带丢。
-      - action=follow 需要 name（先用 action=locate 或 scout 看名字）；follow/scout 是异步任务，返回 task_id，用 action=status 查；要停就 action=stop。
-      - action=walk 是走一步（W/A/S/D + seconds），action=turn 是转视角（degrees）；这两个是短动作。
+      - 主人说「跟我走」「跟上我」或「看到我就跟」，知道完整昵称就立即用 action=follow 和 name。需要一直跟时用 forever=true；已有同一目标的跟随任务时先查状态。只有昵称未知时才用 locate 或 scout 确认。
+      - follow/scout 是异步任务，返回 task_id，用 action=status 查。状态 following 才表示已锁定，searching 或 reacquiring 表示仍在找人。要停就 action=stop。
+      - action=walk 只走指定方向（W/A/S/D + seconds），action=turn 只转指定角度（degrees）。持续追随用 action=follow。
       - 返回 409 / 窗口失焦 / code+hint 时按提示做（先 status 或 stop），不要盲目重试；执行层可能是内存注入或纯视觉，你只关心请求结果和任务状态，不要问实现。
 
       【表演动作】

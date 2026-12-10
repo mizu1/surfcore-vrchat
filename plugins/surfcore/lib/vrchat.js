@@ -133,8 +133,6 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
   const motion = createVrchatMotion({
     getConfig: reloadConfig,
     getPid: () => tracker.snapshot().pid,
-    pythonExe,
-    playerPath: path.join(RUNTIME_DIR, 'vrchat-motion', 'play.py'),
   });
   let state = {
     version: 1,
@@ -470,6 +468,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
       windowHeight: state.windowHeight || 0,
       reason,
       key: key || config.hotkey.key,
+      ownerDisplayName: config.ownerDisplayName,
       replyMaxChars: config.replyMaxChars,
     }));
     if (text) parts.push(String(text).trim());
@@ -1330,7 +1329,7 @@ export function createVrchatService({ ctx, stateDir, currentDshUrl = () => '', p
         const name = String(rest.name || '').trim().slice(0, 60);
         if (!name) return { ok: false, code: 'vrchat.move-name-required', error: 'follow 需要昵称', hint: '先用 action=locate 或 scout 拿到名字，再 follow' };
         const forever = rest.forever === true;
-        const followSeconds = forever ? 0 : Math.min(600, Math.max(1, Number(rest.followSeconds) || 20));
+        const followSeconds = forever ? 0 : Math.min(600, Math.max(1, Number(rest.followSeconds) || 600));
         result = await callMove('/follow', {
           body: {
             name,

@@ -107,6 +107,11 @@ try {
   await svc.moveControl({ action: 'follow', name: 'Alice', searchRoute: true });
   ok(requests.at(-1)?.body.search_route === true, '可显式允许路线搜索');
 
+  ok(requests.at(-1)?.body.follow_seconds === 600, 'follow defaults to 600 seconds');
+
+  await svc.moveControl({ action: 'follow', name: 'Alice', forever: true });
+  ok(requests.at(-1)?.body.follow_seconds === 0 && requests.at(-1)?.body.forever === true, 'forever keeps follow unlimited');
+
   const scouted = await svc.moveControl({ action: 'scout' });
   ok(scouted.ok === true && scouted.task_id === 't-scout', '新执行层 HTTP 202 / ok:true 正确提交 scout');
 

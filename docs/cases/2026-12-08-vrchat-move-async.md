@@ -24,3 +24,9 @@
 ## 发布交接
 
 建议 patch。涉及 `plugins/surfcore/lib/vrchat.js`、`src/mcp-vrchat.js`、对应两条 JavaScript 回归和独立 OCR 执行层。旧 MCP 能读取新版执行层的 `202`。分别以 JavaScript 回归、Python 回归和本机服务健康检查验收。游戏内移动和转向参数待验证。
+
+## 2026-12-10 默认跟随时长
+
+追踪 `4e616dd2` 以 `timeout` 结束。MCP、适配器和 Python 服务的锁定后默认时长从 20 秒调整到 600 秒，保留显式时长和 `forever` 参数。这样直接调用插件或服务时也走同一默认值。启动中的进程需要重新加载才会采用各自的新默认值。
+
+交接范围仅为 VRChat 跟随默认值。移动适配、MCP 和 Python 专项测试通过。回滚时将三层默认值和跟随服务配置恢复为 20 秒。

@@ -198,18 +198,19 @@ server.tool(
 server.tool(
   'vrchat_move',
   '控制 VRChat 角色移动/跟随/转向/停止。插件只把请求转给外部执行层（可能是内存注入或视觉），不关心内部实现。'
-    + '只有你确实想靠近/跟随/转身时才调用，不要每轮都动。follow/scout 返回 task_id，用 action=status 和 taskId 查。'
+    + '收到跟我走、跟上我或看到我就跟的要求时，知道昵称就直接用 follow + name。有正在跟同一人的任务时先查状态。'
+    + 'walk 按指定方向走一次，turn 按指定角度转一次；用 follow 才会持续识别、转头和跟随。follow/scout 返回 task_id，用 action=status 和 taskId 查。'
     + '执行层忙（409）或窗口失焦会返回可行动错误；stop 是急停。',
   {
     action: z.enum(['follow', 'walk', 'turn', 'stop', 'locate', 'scout', 'status']).describe('follow=跟随玩家；walk=走一步；turn=转视角；stop=急停；locate=看名字；scout=侦察附近；status=查任务'),
-    name: z.string().min(1).max(60).optional().describe('follow 的目标昵称（先用 locate/scout 拿名字）'),
+    name: z.string().min(1).max(60).optional().describe('follow 的完整目标昵称，已知就直接使用'),
     key: z.enum(['W', 'A', 'S', 'D']).optional().describe('walk 的方向，默认 W'),
     seconds: z.number().min(0.1).max(5).optional().describe('walk 按住秒数，默认 0.6'),
     degrees: z.number().min(-180).max(180).optional().describe('turn 的度数，正=右，负=左，默认 45'),
-    followSeconds: z.number().min(1).max(600).optional().describe('follow 锁上后跟多久，默认 20'),
+    followSeconds: z.number().min(1).max(600).default(600).describe('follow 锁上后跟多久，默认 600'),
     forever: z.boolean().optional().describe('follow 一直跟到 stop'),
     searchSeconds: z.number().min(5).max(180).optional().describe('follow 搜索阶段上限，默认 45'),
-    searchRoute: z.boolean().optional().describe('允许 follow 搜索时沿预设路线走动，默认只原地扫视'),
+    searchRoute: z.boolean().optional().describe('允许 follow 在原地扫视和局部通道搜索后继续沿预设路线走动'),
     taskId: z.string().min(1).max(64).optional().describe('status 查询指定任务，省略则查最近一次'),
     points: z.number().int().min(1).max(8).optional().describe('scout 查几个点位，默认 4'),
     sweepSteps: z.number().int().min(1).max(16).optional().describe('scout 每个点位扫几步，默认 8'),
@@ -256,7 +257,7 @@ server.tool(
 server.tool(
   'vrchat_perform',
   '让 VRChat 角色挥手、鞠躬、跳舞或表演其它动作。用自然语言描述要做的动作，英文通常更适合 ARDY。'
-    + '生成并播放一次，等角色回到起始姿势后返回。一次只执行一段动作。',
+    + '动作由桌面模拟器播放，等姿态回到桌面控制后返回。一次只执行一段动作。',
   {
     prompt: z.string().trim().min(1).max(500).describe('一段简短的动作描述，例如 A person waves with their right hand'),
     duration: z.number().min(1).max(10).optional().describe('动作时长（秒），默认 4'),
@@ -270,7 +271,7 @@ server.tool(
         const hint = data?.hint || '检查 SurfCore 的动作生成设置，再试一次';
         return { content: [{ type: 'text', text: `${message}（${code}）\n下一步：${hint}` }], isError: true };
       }
-      return { content: [{ type: 'text', text: `动作姿态已发送到 GlassVR 和 VRChat OSC，${data.frames} 帧，约 ${data.seconds} 秒。发送完成后播放器已回到起始姿势。` }] };
+      return { content: [{ type: 'text', text: `桌面模拟器已播放动作，${data.frames} 帧，约 ${data.seconds} 秒。` }] };
     } catch (error) {
       if (error?.code === 'vrchat.host-missing') return hostError();
       return {
