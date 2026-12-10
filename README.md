@@ -1,4 +1,4 @@
-# SurfCore — 给 DSH agent 一个真实的身份：QQ × B站 × 桌宠
+# SurfCore — 给 DSH agent 一个真实的身份：QQ × B站 × 桌宠 × VRChat（实验）
 
 **中文** | [English](README.en.md)
 
@@ -85,6 +85,7 @@ node scripts/setup-dsh.mjs      # 自动判断 DSH 用的 profile，不用填
 3. **记得住也忘得掉**：一份会衰减的记忆卡（进提示词）+ 一份永不遗忘的全量卡（只存档）。
 4. **会主动找你**：从近期记忆里提炼"我想弄明白/想做点什么"，安静时段主动分享或索取；载体可选 QQ 或桌宠。
 5. **有一个桌面分身**：仓库外的 Electron 桌宠可以跟她文字/语音对话，也能接主动搭话的气泡。
+6. **在 VRChat 里互动（实验）**。检测到新游戏进程后自动开一条对话。AI 可以截图、听语音、在游戏里说话，也可以用 ARDY 把「挥挥右手」这样的描述生成动作，经 GlassVR 和 OSC 播放。配置见 [VRChat 子系统](docs/guides/SUBSYSTEM-VRCHAT.md)。
 
 > 它**不做**：不代你登录/扫码/绕过平台风控，不做多用户，不把控制台暴露到内网以外，
 > 不删除任何不可恢复的数据。完整边界见 [BOUNDARIES.md](docs/guides/BOUNDARIES.md)。
@@ -103,6 +104,7 @@ node scripts/setup-dsh.mjs      # 自动判断 DSH 用的 profile，不用填
 | SnowLuma2 | 第三方 QQ 运行时，**自己去官方 Releases 下载**并扫码登录 | ✅（只收 QQ 才需要） |
 | 语音引擎 | 两个配套仓库之一（本地/云端） | ⭕ 可选 |
 | 桌宠 | 配套仓库 `surfpet` | ⭕ 可选 |
+| VRChat | 游戏本体（Steam / 官方启动器均可） | ⭕ 可选（实验） |
 
 > ⚠️ **SurfCore 不下载、不安装、不打包 SnowLuma**（EULA §5.4）。它只做"检测已安装 + 一键打开窗口 + 连接状态"，
 > 登录与扫码始终由你自己完成。
@@ -192,7 +194,7 @@ node scripts/verify-dsh-020-adaptation.mjs      # 对本机 DSH 版本逐项复�
 
 ### 3.1 设置页（DSH → 设置 → SurfCore）
 
-14 个标签：概览 / 角色 / 目的 / QQ / 语音 / 桌宠 / B站 / Token 额度 / 观看历史 / 记忆 / 对齐 / 扩展 / 全部参数 / 诊断。
+15 个标签：概览 / 角色 / 目的 / QQ / 语音 / 桌宠 / VRChat / B站 / Token 额度 / 观看历史 / 记忆 / 对齐 / 扩展 / 全部参数 / 诊断。
 逐个说明见 [UI-AND-CONSOLE.md](docs/guides/UI-AND-CONSOLE.md)。
 
 ### 3.2 四种运行模式
@@ -271,9 +273,10 @@ node scripts/verify-dsh-020-adaptation.mjs      # 对本机 DSH 版本逐项复�
 | **主动** | 目的机制（目标假设/载体 QQ·桌宠/互斥回落）、对话收尾、二代 proactive | [PURPOSE_OUTREACH.md](docs/guides/PURPOSE_OUTREACH.md) |
 | **语音** | 语音库发送、本地/云端 TTS 现场合成、语音包安装启停、音量/响度、频率上限；`qq_send_voice` / `qq_list_voices`（**AI 发语音默认关闭**） | [SUBSYSTEM-VOICE.md](docs/guides/SUBSYSTEM-VOICE.md) |
 | **桌宠** | 文本/语音对话、气泡与回复按钮、专注模式、目的载体、断线重连 | [SUBSYSTEM-PET.md](docs/guides/SUBSYSTEM-PET.md) |
+| **VRChat（实验）** | 新进程→新会话、每轮现场提示、`vrchat_observe` 截图、前台按 P 发给 AI、**耳朵（WASAPI Loopback 听游戏里的人说话）** + ASR（兼容任意实现，可选说话人识别）、**OSC chatbox + `vrchat_say` 说话（TTS 到虚拟麦克风；插件默认/Edge TTS）**、**`vrchat_move` 请求外部执行层移动/跟随（解耦）**、本地令牌接口；世界名未解析 | [SUBSYSTEM-VRCHAT.md](docs/guides/SUBSYSTEM-VRCHAT.md) |
 | **额度** | 每日 token 额度（QQ/B站/其他/总额，双单位，80% 提醒、100% 停）、消费看板 | [DATA-AND-CONFIG.md](docs/guides/DATA-AND-CONFIG.md) |
-| **工具面** | 39 个 `qq_*` 工具、三个 MCP server、两代 preset、fail-closed 工具守卫 | [AGENT-TOOLS-AND-PRESETS.md](docs/guides/AGENT-TOOLS-AND-PRESETS.md) |
-| **界面** | 设置页 14 个标签、控制台 10 个页面 | [UI-AND-CONSOLE.md](docs/guides/UI-AND-CONSOLE.md) |
+| **工具面** | 39 个 `qq_*` 工具、四个 MCP server、三代 preset、fail-closed 工具守卫 | [AGENT-TOOLS-AND-PRESETS.md](docs/guides/AGENT-TOOLS-AND-PRESETS.md) |
+| **界面** | 设置页 15 个标签（含 VRChat）、控制台 10 个页面 | [UI-AND-CONSOLE.md](docs/guides/UI-AND-CONSOLE.md) |
 
 ---
 
@@ -326,11 +329,12 @@ node scripts/verify-dsh-020-adaptation.mjs      # 对本机 DSH 版本逐项复�
 | 5 | [MODULE-CORE-A.md](docs/guides/MODULE-CORE-A.md) | 1,001 | 记忆/人格/目的/收尾/额度/账本/计价/身份 |
 | 6 | [MODULE-CORE-B.md](docs/guides/MODULE-CORE-B.md) | 1,098 | B站/鱼群/表情/黑话/文本化/SSRF/DSH 客户端 |
 | 7 | [MODULE-PLUGIN.md](docs/guides/MODULE-PLUGIN.md) | 1,101 | 插件宿主：装配、配置模型、设置页 API、B站 调度 |
-| 8 | [UI-AND-CONSOLE.md](docs/guides/UI-AND-CONSOLE.md) | 677 | 设置页 14 标签 + 控制台 10 页 |
+| 8 | [UI-AND-CONSOLE.md](docs/guides/UI-AND-CONSOLE.md) | 677 | 设置页 15 标签 + 控制台 10 页 |
 | 9 | [SUBSYSTEM-VOICE.md](docs/guides/SUBSYSTEM-VOICE.md) | 855 | 语音三条链路 |
 | 10 | [SUBSYSTEM-PET.md](docs/guides/SUBSYSTEM-PET.md) | 904 | 桌宠全链路 |
 | 11 | [SUBSYSTEM-BILI.md](docs/guides/SUBSYSTEM-BILI.md) | 981 | B站 34 命令 / 23 库 |
 | 12 | [AGENT-TOOLS-AND-PRESETS.md](docs/guides/AGENT-TOOLS-AND-PRESETS.md) | 233 | 39 个工具、守卫、两代 preset |
+| 13 | [SUBSYSTEM-VRCHAT.md](docs/guides/SUBSYSTEM-VRCHAT.md) | 实验 | VRChat 第一步：进程/新会话/截图/P 热键/本地接口 |
 
 其它：DSH 装配 [DSH_SETUP.md](docs/guides/DSH_SETUP.md) · 安全基线 [SECURITY_BASELINE.md](docs/guides/SECURITY_BASELINE.md) ·
 踩坑 [PITFALLS.md](docs/PITFALLS.md) · 风险台账 [RISK_REGISTER.md](docs/RISK_REGISTER.md) · 全部索引 [docs/README.md](docs/README.md)。

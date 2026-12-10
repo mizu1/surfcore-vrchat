@@ -2,7 +2,7 @@
           rfcore —— 客户端半边：DSH 设置里的「SurfCore」窗口。
  *
  * 这是合体后唯一的设置入口。它按标签页装下：
- *   概览 / 角色 / QQ / 语音 / 桌宠 / B站 / Token 额度 / 观看历史 / 记忆 / 对齐 / 扩展 / 全部参数 / 诊断
+ *   概览 / 角色 / QQ / 语音 / 桌宠 / VRChat / B站 / Token 额度 / 观看历史 / 记忆 / 对齐 / 扩展 / 全部参数 / 诊断
  *
  * 数据流：本组件 ⇄ /dsh-surfcore/api/*（同源 fetch）⇄ 原生配置文件。
  * 不制造第二份配置：QQ 仍写 <surfcore>/config.json，B站仍写
@@ -7828,6 +7828,391 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
         err ? h("div", { className: "qbw-err", style: { marginTop: "8px" } }, err) : null);
     }
 
+    // ── VRChat（2026-11-08：看见世界）────────────────────────────────────────
+    // 只做“接入/看状态/测试截图/换新对话”；人设和说话规则在 dsh/agent-presets/vrchat/，
+    // 不放在这里，避免用户以为改设置页就能改人设。
+    function VrchatTab({ unified, setUnified, overview, toast, dirty }) {
+      useStyleOnce();
+      const [st, setSt] = useState(null);
+      const [shot, setShot] = useState(null);
+      const [asrTest, setAsrTest] = useState(null);
+      const [earDevices, setEarDevices] = useState(null);
+      const [earMsg, setEarMsg] = useState("");
+      const [voiceDevices, setVoiceDevices] = useState(null);
+      const [voiceMsg, setVoiceMsg] = useState("");
+      const [moveInfo, setMoveInfo] = useState(null);
+      const [motionInfo, setMotionInfo] = useState(null);
+      const [err, setErr] = useState("");
+      const [busy, setBusy] = useState("");
+      const cfg = unified?.vrchat && typeof unified.vrchat === "object" ? unified.vrchat : {};
+      const capture = cfg.capture && typeof cfg.capture === "object" ? cfg.capture : {};
+      const hotkey = cfg.hotkey && typeof cfg.hotkey === "object" ? cfg.hotkey : {};
+      const asr = cfg.asr && typeof cfg.asr === "object" ? cfg.asr : {};
+      const ear = cfg.ear && typeof cfg.ear === "object" ? cfg.ear : {};
+      const osc = cfg.osc && typeof cfg.osc === "object" ? cfg.osc : {};
+      const voiceOut = cfg.voiceOut && typeof cfg.voiceOut === "object" ? cfg.voiceOut : {};
+      const move = cfg.move && typeof cfg.move === "object" ? cfg.move : {};
+      const status = st ?? overview?.vrchat ?? {};
+      const watcher = status.watcher && typeof status.watcher === "object" ? status.watcher : {};
+      const pathOf = (path) => (Array.isArray(path) ? path : String(path).split("."));
+      const getV = (path) => pathOf(path).reduce((o, k) => (o == null ? undefined : o[k]), cfg);
+      const setV = (path, value) => setUnified?.(["vrchat", ...pathOf(path)], value);
+
+      const read = useCallback(async () => {
+        try { const r = await api("/vrchat/status"); setSt(r); setErr(""); }
+        catch (e) { setErr(e.message); }
+      }, []);
+      useEffect(() => {
+        read();
+        const timer = setInterval(read, 3000);
+        return () => clearInterval(timer);
+      }, [read]);
+
+      const act = async (key, fn, okText) => {
+        setBusy(key);
+        setErr("");
+        try {
+          const r = await fn();
+          if (r && r.ok === false) {
+            setErr(`${r.error || "操作失败"}${r.code ? `（${r.code}）` : ""}${r.hint ? `\n下一步：${r.hint}` : ""}`);
+            return null;
+          }
+          if (okText) toast?.(okText);
+          await read();
+          return r;
+        } catch (e) {
+          setErr(`${e.message}${e.code ? `（${e.code}）` : ""}${e.hint ? `\n下一步：${e.hint}` : ""}`);
+          return null;
+        } finally { setBusy(""); }
+      };
+
+      const testShot = () => act("shot", async () => {
+        const r = await api("/vrchat/observe", {
+          method: "POST",
+          body: { target: capture.target || "vrchat", requireForeground: capture.requireForeground !== false },
+        });
+        if (r?.ok && r.image?.data) {
+          setShot({ src: `data:${r.image.mimeType};base64,${r.image.data}`, meta: r.meta || {} });
+        }
+        return r;
+      }, "✓ 截图成功");
+      const newSession = () => act("attach", () => api("/vrchat/attach", { method: "POST", body: { force: true } }), "✓ 已开新对话");
+      const restartWatcher = () => act("watcher", () => api("/vrchat/restart-watcher", { method: "POST", body: {} }), "✓ 监视器已重启");
+      const openShots = () => act("open", () => api("/vrchat/open-shots", { method: "POST", body: {} }), "✓ 已打开截图目录");
+      const testAsr = async () => {
+        setBusy("asr");
+        setErr("");
+        setAsrTest(null);
+        try {
+          const r = await api("/vrchat/asr-test", { method: "POST", body: {} });
+          setAsrTest(r);
+          if (r?.ok) toast?.("✓ ASR 连接正常");
+          else setErr(`${r?.error || "ASR 连接失败"}${r?.code ? `（${r.code}）` : ""}${r?.hint ? `\n下一步：${r.hint}` : ""}`);
+        } catch (e) {
+          setErr(`${e.message}${e.code ? `（${e.code}）` : ""}${e.hint ? `\n下一步：${e.hint}` : ""}`);
+        } finally { setBusy(""); }
+      };
+
+      const loadEarDevices = async () => {
+        setBusy("ear-devices");
+        setEarMsg("");
+        try {
+          const r = await api("/vrchat/ear-devices");
+          if (r?.ok) {
+            const list = Array.isArray(r.devices) ? r.devices : [];
+            setEarDevices(list);
+            if (!list.length) setEarMsg("没枚举到 Loopback 设备；确认扬声器存在，或点「安装耳朵依赖」后重试。");
+          } else {
+            setEarDevices([]);
+            setEarMsg(`${r?.error || "枚举失败"}${r?.code ? `（${r.code}）` : ""}${r?.hint ? `\n下一步：${r.hint}` : ""}`);
+          }
+        } catch (e) {
+          setEarDevices([]);
+          setEarMsg(`${e.message}${e.hint ? `\n下一步：${e.hint}` : ""}`);
+        } finally { setBusy(""); }
+      };
+      const installEar = () => act("ear-install", () => api("/vrchat/ear-install", { method: "POST", body: {} }), "✓ 耳朵依赖已安装");
+      const restartEar = () => act("ear-restart", () => api("/vrchat/ear-restart", { method: "POST", body: {} }), "✓ 耳朵已重启");
+
+      useEffect(() => { void loadEarDevices(); }, []);
+
+      const loadVoiceDevices = async () => {
+        setBusy("voice-devices");
+        setVoiceMsg("");
+        try {
+          const r = await api("/vrchat/voice-devices");
+          if (r?.ok) {
+            const list = Array.isArray(r.devices) ? r.devices : [];
+            setVoiceDevices(list);
+            if (!list.length) setVoiceMsg("没枚举到输出设备；确认 VB-Cable 已安装，或点「安装耳朵依赖」后重试。");
+          } else {
+            setVoiceDevices([]);
+            setVoiceMsg(`${r?.error || "枚举失败"}${r?.code ? `（${r.code}）` : ""}${r?.hint ? `\n下一步：${r.hint}` : ""}`);
+          }
+        } catch (e) {
+          setVoiceDevices([]);
+          setVoiceMsg(`${e.message}${e.hint ? `\n下一步：${e.hint}` : ""}`);
+        } finally { setBusy(""); }
+      };
+      const testChatbox = () => act("chatbox-test", () => api("/vrchat/chatbox-test", {
+        method: "POST",
+        body: { text: "SurfCore OSC 测试：聊天框已连通。" },
+      }), "✓ 已发送（UDP 无回执）");
+      const testVoice = () => act("voice-test", () => api("/vrchat/voice-test", {
+        method: "POST",
+        body: { text: "你好，我是 SurfCore 的 VRChat 语音测试。" },
+      }), "✓ 语音测试已播放");
+      const testMove = async () => {
+        setBusy("move-test");
+        setErr("");
+        setMoveInfo(null);
+        try {
+          const r = await api("/vrchat/move-test", { method: "POST", body: {} });
+          setMoveInfo(r);
+          if (r?.ok) toast?.(`✓ 移动服务正常（${r.latencyMs}ms${r.busy ? " · 正忙" : ""}）`);
+          else setErr(`${r?.error || "移动服务不可用"}${r?.code ? `（${r.code}）` : ""}${r?.hint ? `\n下一步：${r.hint}` : ""}`);
+        } catch (e) {
+          setErr(`${e.message}${e.code ? `（${e.code}）` : ""}${e.hint ? `\n下一步：${e.hint}` : ""}`);
+        } finally { setBusy(""); }
+      };
+      const stopMove = () => act("move-stop", async () => {
+        const r = await api("/vrchat/move", { method: "POST", body: { action: "stop" } });
+        return r;
+      }, "✓ 已发急停");
+      const testMotion = async () => {
+        setBusy("motion-test");
+        setMotionInfo(null);
+        try {
+          setMotionInfo(await api("/vrchat/motion-test", { method: "POST", body: {} }));
+        } catch (error) {
+          setMotionInfo({ ok: false, error: error.message, code: error.code, hint: error.hint });
+        } finally {
+          setBusy("");
+        }
+      };
+      useEffect(() => { void loadVoiceDevices(); }, []);
+
+      const kv = (key, value) => h("div", { className: "qbw-kv", key }, h("span", null, key), h("span", null, value));
+      const field = (label, hint, path, extra = {}) => h(Field, {
+        f: { label, hint, ...extra },
+        value: getV(path),
+        onChange: (value) => setV(path, value),
+      });
+
+      const enabled = cfg.enabled !== false;
+      const active = status.active === true;
+      return h("div", null,
+        dirty ? h("div", { className: "qbw-warnbox", style: { marginBottom: "8px" } },
+          "有改动还没保存：测试截图 / 重启监视器会使用旧配置。先点底部「保存」，再操作。") : null,
+        h("div", { className: "qbw-infobox" },
+          "VRChat 是独立场景：检测到新进程会自动开一条 DSH 会话；每次新进程 = 新对话。",
+          "AI 只能通过 vrchat_observe 看游戏窗口，看不到桌面；你按 P 可以把眼前画面直接递给她。"),
+        h("div", { className: "qbw-card" },
+          h("h4", null, "运行状态",
+            h("span", { className: "qbw-badge " + (active ? "ok" : enabled ? "warn" : "bad") }, active ? "游戏运行中" : enabled ? "等待游戏" : "已关闭")),
+          kv("接入", enabled ? "已开启" : "已关闭（重启 DSH 生效）"),
+          kv("游戏", active ? `PID ${status.pid || "—"} · ${status.foreground ? "前台" : "后台"}` : "未检测到 VRChat 进程"),
+          kv("当前会话", status.sessionId ? h("code", { className: "qbw-code" }, status.sessionId) : "尚未建立"),
+          kv("监视器", watcher.running ? `运行中${Number(watcher.restarts) ? ` · 重启 ${watcher.restarts} 次` : ""}` : `未启动${watcher.lastError ? `：${watcher.lastError}` : ""}`),
+          kv("热键", `${hotkey.key || "P"}${hotkey.enabled === false ? "（已关）" : " · 仅在游戏前台注册/截获"}`),
+          kv("截图", `${capture.maxWidth || 1280}px · ${capture.format || "jpeg"} · 质量 ${capture.quality || 82}`),
+          kv("语音识别", asr.enabled === false ? "已关闭" : (asr.url ? `${asr.url}${asr.autoScreenshot === false ? " · 不自动截图" : " · 自动截图"}` : "未配置地址")),
+          kv("耳朵", ear.enabled === false ? "已关闭" : (status.ear?.running ? `听 ${status.ear.device || `设备 ${status.ear.index}`} · 已识别 ${status.ear.segments} 段` : `未运行${status.ear?.lastError ? `：${status.ear.lastError}` : ""}`)),
+          kv("OSC", osc.enabled === false ? "已关闭" : `${osc.host || "127.0.0.1"}:${osc.port || 9000}`),
+          kv("虚拟麦克风", voiceOut.enabled === false ? "已关闭" : `${(voiceOut.provider || "default") === "edge" ? `Edge · ${voiceOut.edgeVoice || "zh-CN-XiaoxiaoNeural"}` : (voiceOut.device || "CABLE Input")}${status.voiceOut?.lastError ? " · 最近语音失败（已忽略）" : ""}`),
+          status.lastError ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, status.lastError) : null,
+          h("div", { className: "qbw-actions" },
+            h(Btn, { disabled: !!busy || !enabled || !!dirty, onClick: testShot, title: dirty ? "先点底部保存，测试截图会使用旧参数" : "使用已保存的截图参数" }, busy === "shot" ? "截图中…" : "测试截图"),
+            h(Btn, { kind: "qbw-btn2", disabled: !!busy || !active, onClick: newSession }, busy === "attach" ? "创建中…" : "开新对话"),
+            h(Btn, { kind: "qbw-btn2", disabled: !!busy || !!dirty, onClick: restartWatcher, title: dirty ? "先点底部保存，再重启监视器" : "改完热键 key 后点它" }, busy === "watcher" ? "重启中…" : "重启监视器"),
+            h(Btn, { kind: "qbw-btn2", disabled: !!busy, onClick: openShots }, "打开截图目录")),
+          shot ? h("div", { style: { marginTop: "10px" } },
+            h("img", {
+              src: shot.src,
+              alt: "VRChat 截图预览",
+              style: { maxWidth: "100%", maxHeight: "360px", borderRadius: "8px", border: "1px solid var(--qbw-line)", display: "block" },
+            }),
+            h("div", { className: "qbw-hint", style: { marginTop: "4px" } },
+              `${shot.meta.width || "?"}×${shot.meta.height || "?"} · ${fmtBytes(shot.meta.bytes || 0)} · ${shot.meta.foreground === false ? "后台截图" : "前台"}${shot.meta.pid ? ` · PID ${shot.meta.pid}` : ""}`)) : null),
+        h("div", { className: "qbw-card", style: { marginTop: "10px" } },
+          h("h4", null, "接入设置"),
+          h("p", null, "改完点底部「保存」。enabled / autoDetect 需要重启 DSH；热键 key 改完点上方「重启监视器」；其余参数下一张截图/下一轮生效。"),
+          field("启用 VRChat 接入", "关闭后不再监视进程、不建会话。重启 DSH 生效", ["enabled"], { kind: "switch", badge: "重启" }),
+          field("自动检测 VRChat 进程", "关闭后只等外部注入器调用 /attach。重启 DSH 生效", ["autoDetect"], { kind: "switch", badge: "重启" }),
+          field("主人在 VRChat 的名字", "填写游戏名牌上的显示名。保存后在后续 VRChat 对话中生效。", ["ownerDisplayName"], { kind: "text" }),
+          h("div", { className: "qbw-group" }, "热键与截图"),
+          field("启用 P 热键", "只在 VRChat 前台时注册；离开游戏立即注销", ["hotkey", "enabled"], { kind: "switch" }),
+          h(Row, { label: "热键", hint: "单字符 A-Z/0-9。VRChat 前台时会被截获，所以不能在该窗口文本框里打这个字母；要打字就改成 F9 等" },
+            h("input", {
+              className: "qbw-input",
+              maxLength: 1,
+              value: hotkey.key || "P",
+              onChange: (e) => setV(["hotkey", "key"], String(e.target.value || "").trim().toUpperCase().slice(0, 1) || "P"),
+            })),
+          field("连按节流（毫秒）", "默认 1500；按住 P 的自动重复不会连拍", ["hotkey", "minGapMs"], { kind: "number", min: 300, max: 10000, step: 100 }),
+          field("截图目标", "默认只截 VRChat 游戏窗口；整个桌面只在调试时用", ["capture", "target"], { kind: "select", options: [["vrchat", "VRChat 游戏窗口"], ["screen", "整个桌面"]] }),
+          field("截图宽度", "默认 1280；越大越清晰也越费 token", ["capture", "maxWidth"], { kind: "number", min: 320, max: 3840, step: 40 }),
+          field("截图格式", "jpeg 体积小；png 更清晰但更贵", ["capture", "format"], { kind: "select", options: [["jpeg", "JPEG"], ["png", "PNG"]] }),
+          field("JPEG 质量", "默认 82；只在 jpeg 下有效", ["capture", "quality"], { kind: "number", min: 30, max: 95, step: 1 }),
+          field("要求游戏在前台", "默认开；后台截图会失败（而不是截到别的窗口）", ["capture", "requireForeground"], { kind: "switch" }),
+          h("div", { className: "qbw-group" }, "语音识别（ASR）"),
+          field("启用语音识别", "把 VAD 切出的整段音频送给任意兼容 ASR；返回 text/segments/speakers 即可，不限定具体实现", ["asr", "enabled"], { kind: "switch" }),
+          h(Row, { label: "ASR 地址", hint: "填完整转写端点；只填 http://127.0.0.1:8099 会自动补 /v1/audio/transcriptions" },
+            h("input", {
+              className: "qbw-input",
+              value: asr.url || "",
+              placeholder: "http://127.0.0.1:8099/v1/audio/transcriptions",
+              onChange: (e) => setV(["asr", "url"], e.target.value),
+            })),
+          field("ASR 请求格式", "Qwen3-ASR（llama.cpp）的转写接口请选择表单上传", ["asr", "requestFormat"], { kind: "select", options: [["raw", "原始音频"], ["multipart", "表单上传（file 字段）"]] }),
+          field("ASR 超时（毫秒）", "默认 180000；长音频/慢机器可加大", ["asr", "timeoutMs"], { kind: "number", min: 5000, max: 600000, step: 5000 }),
+          field("收到语音时自动截图", "默认开：语音结束立刻截一张 VRChat 画面，与转写一起交给模型", ["asr", "autoScreenshot"], { kind: "switch" }),
+          field("说话人识别（多说话人）", "接口返回 speakers / segments[].speaker 时打开；关闭后按单路转写，prompt 不再提 S01/S02、也不假设是谁说的", ["asr", "diarization"], { kind: "switch" }),
+          h("div", { className: "qbw-actions" },
+            h(Btn, {
+              kind: "qbw-btn2",
+              disabled: busy === "asr" || !!dirty,
+              onClick: testAsr,
+              title: dirty ? "先点底部保存，再测试 ASR" : "只读调用 /health；没有 /health 的接口会提示直接转写",
+            }, busy === "asr" ? "测试中…" : "测试 ASR 连接")),
+          asrTest ? h("div", {
+            className: asrTest.ok ? "qbw-ok" : "qbw-err",
+            style: { marginTop: "6px", whiteSpace: "pre-wrap" },
+          }, asrTest.ok
+            ? (asrTest.health === "unavailable"
+              ? `✓ 服务可达 · ${asrTest.latencyMs}ms · ${asrTest.warning || "没有 /health，不影响转写"}`
+              : `✓ ${asrTest.model || "ASR 服务"}${asrTest.backend ? ` · ${asrTest.backend}` : ""} · ${asrTest.latencyMs}ms${asrTest.loadSeconds != null ? ` · 模型加载 ${asrTest.loadSeconds}s` : ""}`)
+            : `${asrTest.error || "连接失败"}${asrTest.code ? `（${asrTest.code}）` : ""}${asrTest.hint ? `\n下一步：${asrTest.hint}` : ""}`) : null,
+          h("div", { className: "qbw-hint", style: { marginTop: "6px" } },
+            "VRChat 侧在 VAD 判定一句话结束后，把整段音频 POST 到 /dsh-surfcore/vrchat-api/asr（令牌见 host.json）；支持 audio/wav，或 16k 单声道 PCM 加 ?sampleRate=16000&channels=1。",
+            asr.diarization !== false
+              ? "当前按“带说话人识别”处理：接口可返回 S01/S02 临时编号；prompt 会提醒模型编号不代表真实身份。"
+              : "当前按“单路转写”处理：不读 speakers/segments[].speaker，prompt 不会假设说话人是谁。"),
+          h("div", { className: "qbw-group" }, "耳朵（听游戏里的人说话）"),
+          field("启用耳朵", "用 WASAPI Loopback 听扬声器输出（不是麦克风）；VRChat 里有声音就切句送 ASR，只在 VRChat 运行时启动", ["ear", "enabled"], { kind: "switch" }),
+          h(Row, { label: "监听设备", hint: "Loopback 录的是某个扬声器的输出；VRChat 实际从哪个设备发声就选哪个。默认 = 系统默认扬声器" },
+            h("select", {
+              className: "qbw-select",
+              value: ear.device || "",
+              onChange: (e) => setV(["ear", "device"], e.target.value),
+            },
+              h("option", { value: "" }, "自动（默认扬声器）"),
+              ...(Array.isArray(earDevices) ? earDevices : []).map((d) => h("option", { key: d.index, value: String(d.index) },
+                `${d.name}${d.default ? "（默认）" : ""}`)))),
+          h("div", { className: "qbw-hint", style: { marginTop: "2px" } },
+            "系统 Loopback 会听到所有应用的声音；玩 VRChat 时把音乐/浏览器静音，或把 VRChat 的声音单独送到一个设备再选它。"),
+          field("语音阈值（dBFS）", "默认 -38；背景音乐大就调高（如 -30），麦/游戏声音小就调低（如 -45）", ["ear", "thresholdDb"], { kind: "number", min: -80, max: -10, step: 1 }),
+          field("句尾静音（毫秒）", "默认 700；游戏里停顿短可调小，噪声多可调大", ["ear", "silenceMs"], { kind: "number", min: 200, max: 5000, step: 100 }),
+          field("最短语音（毫秒）", "最低 2000；小于 2 秒的片段直接丢弃，不送 ASR、不触发 AI", ["ear", "minSpeechMs"], { kind: "number", min: 2000, max: 5000, step: 100 }),
+          field("单段最长（毫秒）", "默认 15000；超过会强制切段送 ASR", ["ear", "maxSegmentMs"], { kind: "number", min: 1000, max: 60000, step: 1000 }),
+          h("div", { className: "qbw-actions" },
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "ear-devices", onClick: loadEarDevices }, busy === "ear-devices" ? "枚举中…" : "刷新设备"),
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "ear-install", onClick: installEar }, busy === "ear-install" ? "安装中…（约 10 秒）" : "安装耳朵依赖"),
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "ear-restart" || !!dirty, onClick: restartEar, title: dirty ? "先点底部保存，再重启耳朵" : "改完设备/阈值后点它" }, busy === "ear-restart" ? "重启中…" : "重启耳朵")),
+          earMsg ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, earMsg) : null,
+          status.ear?.lastError && !earMsg ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, status.ear.lastError) : null,
+          h("div", { className: "qbw-hint", style: { marginTop: "4px" } },
+            status.ear?.running
+              ? `运行中：${status.ear.device || `设备 ${status.ear.index}`} · 已识别 ${status.ear.segments} 段`
+              : "未运行。VRChat 启动后会自动拉起；首次使用先点「安装耳朵依赖」。"),
+          h("div", { className: "qbw-group" }, "OSC / 聊天框与语音"),
+          field("启用 OSC 聊天框", "把要说的话打印到 VRChat chatbox；VRChat 设置里要开 OSC，默认端口 9000", ["osc", "enabled"], { kind: "switch" }),
+          h(Row, { label: "OSC 地址", hint: "VRChat 默认 127.0.0.1:9000；除非你改了 OSC 转发端口" },
+            h("input", {
+              className: "qbw-input",
+              value: osc.host || "",
+              placeholder: "127.0.0.1",
+              onChange: (e) => setV(["osc", "host"], e.target.value),
+            })),
+          field("OSC 端口", "VRChat 默认 9000", ["osc", "port"], { kind: "number", min: 1, max: 65535 }),
+          h("div", { className: "qbw-actions" },
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "chatbox-test" || !!dirty, onClick: testChatbox, title: dirty ? "先保存再测试" : "发一条测试消息到 chatbox" },
+              busy === "chatbox-test" ? "发送中…" : "测试聊天框")),
+          field("启用虚拟麦克风语音", "把同一句话用 TTS 播放到 CABLE Input；VRChat 麦克风选 CABLE Output。语音失败只忽略，chatbox 不受影响", ["voiceOut", "enabled"], { kind: "switch" }),
+          h(Row, { label: "TTS 引擎", hint: "默认走「设置 → 语音」的本地/云端包；Edge TTS 是微软在线语音，免费、无需密钥，云端 503 时可兜底" },
+            h("select", {
+              className: "qbw-select",
+              value: voiceOut.provider || "default",
+              onChange: (e) => setV(["voiceOut", "provider"], e.target.value),
+            },
+              h("option", { value: "default" }, "插件默认（语音页：本地/云端）"),
+              h("option", { value: "edge" }, "Edge TTS（微软在线，免费/无密钥）"))),
+          (voiceOut.provider || "default") === "edge"
+            ? h("div", null,
+                h(Row, { label: "Edge 声音", hint: "微软 Edge 在线神经语音；中文常用晓晓/云希/晓伊" },
+                  h("select", {
+                    className: "qbw-select",
+                    value: voiceOut.edgeVoice || "zh-CN-XiaoxiaoNeural",
+                    onChange: (e) => setV(["voiceOut", "edgeVoice"], e.target.value),
+                  },
+                    h("option", { value: "zh-CN-XiaoxiaoNeural" }, "晓晓（中文女声）"),
+                    h("option", { value: "zh-CN-YunxiNeural" }, "云希（中文男声）"),
+                    h("option", { value: "zh-CN-XiaoyiNeural" }, "晓伊（中文女声）"),
+                    h("option", { value: "ja-JP-NanamiNeural" }, "七海（日文女声）"),
+                    h("option", { value: "en-US-AriaNeural" }, "Aria（英文女声）"))),
+                field("Edge 语速", "默认 +0%；例如 -10% / +20%", ["voiceOut", "edgeRate"], { kind: "text" }),
+                field("Edge 音调", "默认 +0Hz；例如 -5Hz / +5Hz", ["voiceOut", "edgePitch"], { kind: "text" }),
+                field("Edge 代理（可选）", "需要代理才能访问微软时填，例如 http://127.0.0.1:7890", ["voiceOut", "edgeProxy"], { kind: "text" }),
+                h("div", { className: "qbw-hint" }, "Edge TTS 不依赖云端包密钥，但需要网络和 python 包 edge-tts / imageio-ffmpeg；缺了会在测试语音里给出安装提示。"))
+            : h("div", { className: "qbw-hint" }, "当前用「设置 → 语音」的 TTS（本地 voxd 或云端包）；云端 503 时可切到 Edge TTS。"),
+          h(Row, { label: "播放设备", hint: "要选 VB-Cable 的 CABLE Input（播放端）；不是 CABLE Output" },
+            h("select", {
+              className: "qbw-select",
+              value: voiceOut.device || "CABLE Input",
+              onChange: (e) => setV(["voiceOut", "device"], e.target.value),
+            },
+              ...(Array.isArray(voiceDevices) && voiceDevices.length
+                ? [
+                    h("option", { key: "auto", value: "CABLE Input" }, "CABLE Input（自动匹配）"),
+                    ...voiceDevices.map((d) => h("option", { key: d.index, value: String(d.index) }, `${d.name}${d.default ? "（默认）" : ""}`)),
+                  ]
+                : [h("option", { key: "fallback", value: voiceOut.device || "CABLE Input" }, voiceOut.device || "CABLE Input")]))),
+          field("语音音量", "默认 1.0；VRChat 里太小声/太大声就调", ["voiceOut", "volume"], { kind: "number", min: 0.1, max: 2, step: 0.1 }),
+          h("div", { className: "qbw-actions" },
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "voice-devices", onClick: loadVoiceDevices }, busy === "voice-devices" ? "枚举中…" : "刷新播放设备"),
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "voice-test" || !!dirty, onClick: testVoice, title: dirty ? "先保存再测试" : "合成一句测试语音并播放到虚拟麦克风" },
+              busy === "voice-test" ? "合成/播放中…" : "测试语音")),
+          voiceMsg ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, voiceMsg) : null,
+          status.voiceOut?.lastError ? h("div", { className: "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } }, `最近语音失败（已忽略）：${status.voiceOut.lastError}`) : null,
+          h("div", { className: "qbw-hint", style: { marginTop: "4px" } },
+            (voiceOut.provider || "default") === "edge"
+              ? "当前是 Edge TTS（微软在线）：不读语音页的云端/本地包，云端 503 也能用；语音失败仍然只忽略。"
+              : "TTS 用的是「语音」页的配置（voxd / 云端语音包）；语音模型没开或报错时，chatbox 仍然会发。"),
+          h("div", { className: "qbw-group" }, "角色移动（外部执行层）"),
+          field("启用角色移动", "插件只发 HTTP 请求，不关心执行层是内存注入还是纯视觉；AI 觉得要靠近/跟随时自己调 vrchat_move", ["move", "enabled"], { kind: "switch" }),
+          field("移动服务地址", "默认 http://127.0.0.1:8765（vrchat-follow-agent）；只允许本机回环", ["move", "url"], { kind: "text" }),
+          h("div", { className: "qbw-actions" },
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "move-test" || !!dirty, onClick: testMove, title: dirty ? "先保存再测试" : "查执行层健康状态" },
+              busy === "move-test" ? "检测中…" : "测试移动服务"),
+            h(Btn, { kind: "qbw-btn2", disabled: busy === "move-stop" || !!dirty, onClick: stopMove, title: dirty ? "先保存再操作" : "让执行层立刻停止并松开按键" },
+              busy === "move-stop" ? "停止中…" : "急停")),
+          moveInfo
+            ? h("div", { className: moveInfo.ok ? "qbw-hint" : "qbw-err", style: { marginTop: "6px", whiteSpace: "pre-wrap" } },
+                moveInfo.ok
+                  ? `服务 ${moveInfo.url || move.url || ""} · ${moveInfo.latencyMs || 0}ms · 控制通道 ${moveInfo.control || "?"} · ${moveInfo.windowForeground ? "窗口在前台" : "窗口不在前台"} · ${moveInfo.busy ? "有任务在跑" : "空闲"}`
+                  : `${moveInfo.error || "移动服务不可用"}${moveInfo.code ? `（${moveInfo.code}）` : ""}${moveInfo.hint ? `\n下一步：${moveInfo.hint}` : ""}`)
+            : null,
+          h("div", { className: "qbw-hint", style: { marginTop: "4px" } },
+            "执行层忙（409）或窗口失焦时请求会失败，AI 会收到 code/hint；跟随时先 locate/scout 拿名字。"),
+          h("div", { className: "qbw-group" }, "动作生成"),
+          field("ARDY 推理服务 URL", "使用 motion_server.py 的地址。留空停用动作生成", ["motion", "url"],
+            { kind: "text", placeholder: "http://127.0.0.1:7880" }),
+          h("div", { className: "qbw-actions" },
+            h(Btn, { kind: "qbw-btn2", disabled: !!busy || !!dirty, onClick: testMotion, title: dirty ? "先保存再测试" : "检查 ARDY 服务和本机桌面模拟器" },
+              busy === "motion-test" ? "检测中…" : "测试动作服务")),
+          motionInfo ? h("div", { className: motionInfo.ok ? "qbw-hint" : "qbw-err", style: { whiteSpace: "pre-wrap" } },
+            motionInfo.ok
+              ? `ARDY 已就绪（${motionInfo.latencyMs}ms），桌面模拟器可接收动作。`
+              : `${motionInfo.error || "动作服务不可用"}${motionInfo.code ? `（${motionInfo.code}）` : ""}${motionInfo.hint ? `\n下一步：${motionInfo.hint}` : ""}`) : null,
+          h("div", { className: "qbw-hint" }, "运行新版桌面模拟器，使用它的身高和全身追踪设置。进入 VRChat 的 VR 模式、打开 OSC 并完成校准后，可在会话里说「挥挥右手」。"),
+          h("div", { className: "qbw-group" }, "说话与隐私"),
+          field("单条回复上限（字）", "默认 180；会念出来的场景要短", ["replyMaxChars"], { kind: "number", min: 20, max: 600, step: 10 }),
+          field("主人私聊提示", "主人在 VRChat 时，QQ 主人私聊提示词带一句场景说明；群聊永远不加", ["noticeInPrivateChat"], { kind: "switch" }),
+          h(Row, { label: "会话预设", hint: "插件自动创建会话时使用；改了 preset 名要确保 DSH 里存在" },
+            h("code", { className: "qbw-code" }, cfg.preset || "vrchat"))),
+        err ? h("div", { className: "qbw-err", style: { marginTop: "8px", whiteSpace: "pre-wrap" } }, err) : null);
+    }
+
     // ── 主组件 ──────────────────────────────────────────────────────────────
     const TABS = [
       ["overview", "概览"],
@@ -7836,6 +8221,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
       ["qq", "QQ"],
       ["voice", "语音"],
       ["pet", "桌宠"],
+      ["vrchat", "VRChat"],
       ["bili", "B站"],
       ["tokens", "Token 额度"],
       ["watch", "观看历史"],
@@ -8133,6 +8519,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
         if (tab === "watch") return h(WatchTab, { busy, setBusy, toast: notify, goTab: setTab });
         if (tab === "voice") return h(VoiceTab, { toast: notify, qq: normalizedQq, setQq: setQqPath, onSave: save, busy, onResource: () => setResourceOpen(true) });
         if (tab === "pet") return h(PetTab, { toast: notify, unified, setUnified: setUnifiedPath });
+        if (tab === "vrchat") return h(VrchatTab, { toast: notify, unified, setUnified: setUnifiedPath, overview, dirty });
         if (tab === "memory") return h(MemoryTab, { qq: normalizedQq, unified, setUnified: setUnifiedPath, overview, busy, setBusy, toast: notify, reload, onResource: () => setResourceOpen(true) });
         if (tab === "align") return h(AlignTab, { busy, setBusy, toast: notify, reload });
       if (tab === "extensions") return h(ExtensionsTab, { busy, setBusy, toast: notify, reload });
@@ -8149,8 +8536,9 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
             h("span", { className: "qbw-dots" },
               h(StatusDot, { ok: qqStart && bridge.running && bridge.ok, warn: qqStart && bridge.running && !bridge.ok }, qqStart ? "QQ" : "QQ 关"),
               h(StatusDot, { ok: biliStart && Boolean(biliStatus.available), warn: biliStart && Boolean(biliStatus.enabled) }, biliStart ? "B站" : "B站 关"),
-              h(StatusDot, { ok: biliStart && overview?.scheduler?.running }, biliStart ? "生物钟" : "生物钟关"))),
-          h("p", { className: "qbw-sub" }, "SurfCore 一个窗口管两边：QQ 的桥接与参数、B站养鱼参数、记忆卡、双向脱敏记忆、身份对齐，以及后续扩展接口。"),
+              h(StatusDot, { ok: biliStart && overview?.scheduler?.running }, biliStart ? "生物钟" : "生物钟关"),
+              h(StatusDot, { ok: overview?.vrchat?.active === true, warn: overview?.vrchat?.enabled !== false }, overview?.vrchat?.active ? "VRChat" : "VRChat 待机"))),
+          h("p", { className: "qbw-sub" }, "SurfCore 一个窗口管全部：QQ 桥接与参数、B站养鱼、桌宠、VRChat 看世界、记忆卡、双向脱敏记忆、身份对齐，以及扩展接口。"),
           h("div", { className: "qbw-actions", style: { marginTop: "10px" } },
             h(Btn, { kind: "qbw-btn2", onClick: () => setResourceOpen(true) }, "获取网盘资源（语音、向量记忆模型）"))),
         h("div", { className: "qbw-tabs" }, TABS.map(([id, label]) => h("button", {

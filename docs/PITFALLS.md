@@ -2871,6 +2871,8 @@ Node 读文件后删除；不再解析 stdout。所有「浏览…」共用此�
 - **修法**（0.7.15）：`voice-diagnostics` 分类 + 换路重试 + `voice-errors.log` + 语音页三步自检。
 - **教训**：跨服务的错误必须保留 code/上游 detail，否则“谁的锅”永远靠猜。
 
+VRChat 选择「跟随语音设置」时，`socialV2.voice.tts` 由桥接 `config.json` 提供。只查 DSH 统一配置会漏掉已经保存的云端开关和路由。[修复案例](cases/2026-12-08-vrchat-cloud-tts-config.md)
+
 ## 更新检查/下载押在 github.com 单点
 
 - **现象**：远端已有 v0.7.16，界面只显示「v0.7.13 → 提交 c2205d4」；点更新报 `download.network`；关掉又弹。
@@ -3993,6 +3995,62 @@ npm run test:audit
 - tone 读取失败仍静默空串。
 - 没在真实运行桥接上看 `/api/socialV2/prompt` 全文。
 
+## #127（2026-11-08）VRChat 新会话建出来了，但第一条 prompt 抛 `throwIfAborted`
+
+**现象**
+- 插件日志：`新会话 vrchat-...` 紧跟着 `新进程建会话失败： Cannot read properties of undefined (reading 'throwIfAborted')`；
+- DSH 侧工作区「VRChat」出现，但里面没有可用会话；
+- VRChat 前台按 P 也没有画面进入对话（日志是 `P 截图失败`，实际截图可能已成功，失败在 prompt）。
+
+**根因**
+- DSH 0.2.1-rc.5 的 `sessionController.prompt(request, signal)` 第一行就是
+  `signal.throwIfAborted()`（`@deepseek-ai/dsh-api-session-controller/lib/index.js`）；
+- 插件照 B站 scheduler 的旧写法 `ctx.sessionController.prompt(args)` 只传一个参数，
+  `signal` 为 `undefined` → TypeError。错误发生在 prompt 内部，日志文案容易被误读成“建会话失败”。
+- 同样的旧写法在 `plugins/surfcore/lib/scheduler.js:promptBili()` 也存在（B站 tick 若真跑会撞同一个坑）。
+
+**处置**
+- `lib/vrchat.js` 显式传 `AbortSignal.timeout(120000)`；信号只用于准入/排队取消，不中断回合。
+- `test-vrchat-service.mjs` 的假 controller 改成真实签名：不传 signal 就抛同样的 TypeError，
+  并断言 VRChat 每条 prompt 都带了 `AbortSignal`。
+
+**怎么验证**
+```text
+node scripts/test-vrchat-service.mjs
+npm run test:audit
+```
+
+**残余**
+- B站 scheduler 的同一处旧写法未改（本批只修 VRChat，避免扩大 B站 回归面）；
+- 真实 DSH 里需重启插件后再验一次“启动 VRChat → 自动出现会话并开始回合”。
+
+## #128（2026-11-08）按 P 截图时把 VRChat 自己的表情菜单也打开了
+
+**现象**
+- 真机截图里画面左侧是 VRChat 的表情/贴纸菜单（`1/60`），不是干净的游戏画面；
+- 日志能看到 hotkey 已触发、截图也成功，只是图里多了游戏菜单。
+
+**根因**
+- 第一版监视器用 `GetAsyncKeyState(P)`：它只“偷看”按键，**不会阻止按键传给前台游戏**；
+- 用户的 VRChat 键位里 P 绑定了菜单，于是同一次按键既触发我们的截图，又打开游戏菜单。
+
+**处置**
+- 监视器改成 WinForms 消息循环 + `RegisterHotKey(IntPtr.Zero, id, 0, VK)`：P 被系统截获，
+  游戏收不到；只在 VRChat 位于前台时注册，离开前台立即 `UnregisterHotKey`。
+- 注册失败（被别的程序占用）会发 `{"type":"error","code":"hotkey.register-failed"}`，
+  插件写入 `state.lastError` 与 `plugin.log`，用户在 `/status` 能看到。
+- 代价：VRChat 前台时无法在它的文本框里打字母 P；需要打字就改 `vrchat.hotkey.key`。
+
+**怎么验证**
+```text
+# 启动 VRChat 并切到前台，按 P：截图里不应再出现表情菜单
+node scripts/test-vrchat.mjs   # 断言监视脚本用 RegisterHotKey、不再用 GetAsyncKeyState
+```
+
+**残余**
+- `RegisterHotKey` 是全局独占：P 被别的程序注册时只能改键；
+- 全屏切换的瞬间（<250ms）还没注册，按键可能漏到游戏。
+
 ## 前端有、宿主漏注册：DSH 跟随开关 404
 
 - **现象**：0.8.7 设置页取消「跟随 DSH 默认模型」报 `未知接口：/dsh-surfcore/api/dsh/follow-default`。
@@ -4000,3 +4058,335 @@ npm run test:audit
   读写不对称（GET `/dsh/model` 已代理）导致“能显示、改不动”。
 - **修法**：补 `proxyDshFollowDefault` + 路由；新增静态契约测试，钉住前端路径 ⊆ 宿主路由。
 - **教训**：**中间代理层也是接口**；桥接新增一条路由，宿主必须同步开代理，否则前端只能 404。
+
+## #129（2026-11-08）VRChat 要听的是游戏里的声音，不是麦克风
+
+**现象**
+- 用户说“音频没有收到，或者 ASR 没有送到”；
+- `/asr` 接收口与 MOSS 都正常（手动 POST 返回转写），但真实使用没有请求；
+- 之前的发送端只存在于已废弃的 `DSH_vrchat_agent`，而且那项目也没有 VRChat 音频采集。
+
+**根因**
+- 需求是**听游戏里别人说话**（扬声器输出），不是录用户麦克风；
+- Node 没有原生 WASAPI loopback；仓库不想为采集再加 node-gyp 原生模块；
+- `pyaudiowpatch` 是带 WASAPI loopback 的 PyAudio 分支，能在不装 Stereo Mix/VB-Cable 的情况下录默认扬声器。
+
+**处置**
+- `runtime/vrchat-ear.py`：pyaudiowpatch loopback → 16k 单声道 → 30ms 帧 → 能量 VAD
+  → 后台队列 POST `/dsh-surfcore/vrchat-api/asr`；只在 VRChat 进程存在时启动，退出即停。
+- 依赖装在 `~/.dsh/surfcore/vrchat/ear-vendor`；设置页有「安装耳朵依赖/刷新设备/重启耳朵」。
+- Python stdout 强制 UTF-8，否则 Node 读到的中文设备名是 GBK 乱码。
+- ASR POST 走后台线程，不能阻塞采集循环，否则 ASR 的 1~2 秒会丢音频帧。
+
+**怎么验证**
+```text
+python plugins/surfcore/runtime/vrchat-ear.py --selftest
+python plugins/surfcore/runtime/vrchat-ear.py --list
+node scripts/test-vrchat-asr.mjs
+```
+
+**残余**
+- 系统 Loopback 会录到所有应用（音乐/浏览器），只能靠设备选择、静音其它应用、阈值缓解；
+- 能量 VAD 不区分人声/音乐；MOSS 仍可能转写音乐；
+- 蓝牙设备切换/断连会让 PyAudio 报错，插件按退避重启耳朵。
+
+## #130（2026-11-08）VRChat 说话：chatbox 是 UDP，语音是另一条链路
+
+**现象**
+- 需求：OSC 默认 9000 + 发送消息工具，同时用 TTS 从虚拟麦克风播放；语音失败忽略。
+- 容易误判：把“UDP send 成功”当成“VRChat 已显示”；把 CABLE Input/Output 搞反；TTS 没起时把整条工具判失败。
+
+**机制**
+- OSC `chatbox/input` 走 UDP，没有 ACK；VRChat 没开 OSC 时包直接丢，本机 send 仍返回成功。
+- chatbox 上限 144 **字符**（Unicode 码点），不是字节；超出要截断。
+- VRChat 麦克风读 **CABLE Output**；TTS 必须写 **CABLE Input**（播放端）。写反了游戏里没有声音。
+- TTS 是 `socialV2.voice.tts`（voxd 8765 / 云端 8767），与 chatbox 独立；TTS 未开启/服务没起时只发 chatbox。
+
+**修法**
+- `src/vrchat-osc.js` 自己编码 OSC（字符串 4 字节对齐 + int32），`/chatbox/typing` 后发 `/chatbox/input`。
+- `vrchat_say` → `/speak`：`sendChatbox` 与 `playVoice` 并行；`playVoice` 所有异常收敛为
+  `{ok:false, ignored:true, code, error}`，`speak.ok` 只由 chatbox 决定。
+- `runtime/vrchat-voice.py` 用 pyaudiowpatch 枚举**输出**设备，默认名字 `CABLE Input`，也接受 index；
+  24k 单声道 WAV → 设备 48k/立体声。
+- 设置页有测试聊天框/测试语音；状态里带 `voiceOut.lastError`，但工具不因语音失败而失败。
+
+**验证**
+```text
+node scripts/test-vrchat.mjs          # OSC 编码/144 截断
+node scripts/test-vrchat-service.mjs  # 真 UDP：typing + input；TTS 未开启仍 chatbox
+node scripts/test-vrchat-mcp.mjs      # vrchat_say → /speak，语音失败忽略
+python plugins/surfcore/runtime/vrchat-voice.py --list-output
+python plugins/surfcore/runtime/vrchat-voice.py --play test.wav --device "CABLE Input"
+Get-NetUDPEndpoint -LocalPort 9000    # 应看到 VRChat PID
+```
+
+**教训**
+- **“发出去”和“对方收到”是两件事**：UDP/OSC 没有回执，失败提示要写清“是否显示取决于 VRChat OSC 开关”。
+- **语音是增强不是主路径**：先保证 chatbox，再把 TTS 当可忽略的旁路；否则一次 TTS 故障会让模型以为整条消息没发。
+- **虚拟麦克风是 Input/Output 两个端点**：播放端 CABLE Input、录音端 CABLE Output，文档和 UI 都要写死。
+
+## #130（2026-11-08）VRChat 说话：chatbox 是 UDP，语音是另一条链路
+
+**现象**
+- 需求：OSC 默认 9000 + 发送消息工具，同时用 TTS 从虚拟麦克风播放；语音失败忽略。
+- 容易误判：把“UDP send 成功”当成“VRChat 已显示”；把 CABLE Input/Output 搞反；TTS 没起时把整条工具判失败。
+
+**机制**
+- OSC `chatbox/input` 走 UDP，没有 ACK；VRChat 没开 OSC 时包直接丢，本机 send 仍返回成功。
+- chatbox 上限 144 **字符**（Unicode 码点），不是字节；超出要截断。
+- `/chatbox/input` 是官方 wiki 的 **2 参数** `(string, bool)`；bool 用 `T/F`，不是 `i + int32`。
+- **输入框打开时 VRChat 会吞掉 `/chatbox/input`**：先发 `typing true` 正好打开输入框，于是只弹空框、文字不显示。
+  正确顺序：`/chatbox/typing false` → 300ms → `/chatbox/input`（2 参数）。
+- VRChat 麦克风读 **CABLE Output**；TTS 必须写 **CABLE Input**（播放端）。写反了游戏里没有声音。
+- TTS 是 `socialV2.voice.tts`（voxd 8765 / 云端 8767），与 chatbox 独立；TTS 未开启/服务没起时只发 chatbox。
+
+**修法**
+- `src/vrchat-osc.js` 自己编码 OSC（字符串 4 字节对齐；bool 用 T/F），`buildChatboxMessage` 只发 2 参数。
+- `sendChatbox` 先发 `/chatbox/typing false` 并等 300ms，再发 `/chatbox/input`；不再发 typing true。
+- `vrchat_say` → `/speak`：`sendChatbox` 与 `playVoice` 并行；`playVoice` 所有异常收敛为
+  `{ok:false, ignored:true, code, error}`，`speak.ok` 只由 chatbox 决定。
+- `runtime/vrchat-voice.py` 用 pyaudiowpatch 枚举**输出**设备，默认名字 `CABLE Input`，也接受 index；
+  24k 单声道 WAV → 设备 48k/立体声。
+- 设置页有测试聊天框/测试语音；状态里带 `voiceOut.lastError`，但工具不因语音失败而失败。
+
+**验证**
+```text
+node scripts/test-vrchat.mjs          # OSC 编码/144 截断
+node scripts/test-vrchat-service.mjs  # 真 UDP：typing + input；TTS 未开启仍 chatbox
+node scripts/test-vrchat-mcp.mjs      # vrchat_say → /speak，语音失败忽略
+python plugins/surfcore/runtime/vrchat-voice.py --list-output
+python plugins/surfcore/runtime/vrchat-voice.py --play test.wav --device "CABLE Input"
+Get-NetUDPEndpoint -LocalPort 9000    # 应看到 VRChat PID
+```
+
+**教训**
+- **“发出去”和“对方收到”是两件事**：UDP/OSC 没有回执，失败提示要写清“是否显示取决于 VRChat OSC 开关”。
+- **语音是增强不是主路径**：先保证 chatbox，再把 TTS 当可忽略的旁路；否则一次 TTS 故障会让模型以为整条消息没发。
+- **虚拟麦克风是 Input/Output 两个端点**：播放端 CABLE Input、录音端 CABLE Output，文档和 UI 都要写死。
+
+## #131（2026-11-08，已回退）耳朵没有内置人声过滤，过滤放在推理端
+
+**背景**
+- 曾加过段级 Silero VAD + 300–3400Hz 频谱底线（`d859c05` / `e178114`），
+  真机能过滤警报/音乐，但增加约 20MB 依赖（onnxruntime + 模型）和维护面。
+- 用户 2026-11-08 决定**回退**：推理端已经在做过滤，采集端不再重复做。
+
+**当前行为**
+- `runtime/vrchat-ear.py` 只做 WASAPI Loopback + 能量 VAD 切句 + POST `/asr`；
+  不做 Silero、不做频谱人声分类。
+- `ear` 配置没有 `vadLevel` / `minVoiceRatio`；设置页没有“人声过滤阈值”。
+- `~/.dsh/surfcore/vrchat/ear-vendor` 里可能残留 webrtcvad/onnxruntime、`models/silero_vad.onnx`
+  是历史安装，不影响运行，可手动删。
+
+**不要再做**
+- 不要在这个仓库重新加 Silero/onnxruntime 过滤：过滤在推理端；
+  采集端只负责“按句切出来”，否则两边重复、阈值互相打架。
+
+## #132（2026-11-08）云端包填了密钥仍说“没配置”：speaker 被静默丢掉
+
+**现象**
+- 设置页填了 AppID / Access Key / 音色 ID，重开表单音色 ID 还是空；启动报“云端包还没填密钥”。
+- AppID/AccessKey 在 config.toml 里明明有。
+
+**根因**
+- `cloudConfig()` 写 speaker 时只找 `voices/age12*/voice.json`；目录不存在就 `if (first)` 跳过，**不创建、不报错**。
+- 实际安装的云端包没有 `voices/`（zip 不带空目录），所以 speaker 永远写不进去。
+- `readCloudConfig()` 的 `configured` 要求 speaker，而 speaker 只能从 voice.json 读 → 永远 false。
+- `start()` 只给“没填密钥”的笼统错误，掩盖了“只缺 speaker”。
+
+**修法**
+- 保存 speaker 前 `mkdir voices/`；没有 `age12*` 就创建 `voices/age12-cloud/voice.json`，
+  写 `{speaker, engine:"cloud", strict:true}`；已有则只更新 speaker。
+- `start()` 报错列出缺的字段（AppID / Access Key / 音色 ID）。
+- speaker 只存 voice.json，不往 config.toml 塞第二份，避免读哪份的歧义。
+- 回归：`test-voice-cloud-credentials.mjs` 删掉 voices 目录后保存，断言自动补 voice.json 且 configured=true。
+
+**用户恢复**
+- 重启 DSH，重新填一次音色 ID 并保存（旧值没落盘，恢复不了）；AppID/AccessKey 不用重填。
+
+**教训**
+- **“保存成功”必须能被读回**：UI 保存后要 read 回显；这次 read 显示空就是信号。
+- **可选目录不能假设存在**：zip/解压/空目录都会让 `readdir` 失败；创建型写入要 mkdir。
+- **错误文案要区分缺哪个字段**，否则用户会反复重填已经存在的密钥。
+
+## #133（2026-11-08）云端 503 兜底：VRChat 语音输出加 Edge TTS
+
+2026-12-08 更新：Edge 缓存未命中时增量解码 MP3，向设备播放 PCM 的同时写入 WAV 缓存。`vrchat_say` 等聊天框发出即返回，语音独立排队。评估延迟要分别看 DSH 分派、聊天框发送、首块音频和播放结束。见 [流式播放案例](cases/2026-12-08-vrchat-edge-tts-stream.md)。
+
+如果聊天框发出前仍卡约 30 秒，检查 VRChat 的 `agents` 目录实际解析到哪个 Git 根。DSH 会在工具执行前等待该工作区的 Git 快照，目录被上级仓库覆盖时会扫描整个上级仓库。专用目录使用空 Git 边界并忽略运行文件，现有会话在新建后重新解析 Git 根。见 [快照案例](cases/2026-12-08-vrchat-workspace-snapshot.md)。
+
+桌面模拟器与独立动作播放器使用同一组 GlassVR 和身体 OSC 端口时，两份姿态会交替覆盖。Surfcore 现在只把动作片段交给桌面模拟器，已移除独立姿态发送和重定向副本。见 [动作案例](cases/2026-12-07-vrchat-ardy-motion.md)。
+
+**现象**
+- 云端语音包「测试连接/合成」报 `HTTP 503`；此时 VRChat 的 `vrchat_say` 语音也失败（只发 chatbox）。
+- 需要不填密钥、能立刻用的 TTS 兜底。
+
+**机制**
+- Edge TTS 是微软在线服务，**只返回 MP3**；本地播放/复用需要 WAV。
+- Windows 没有内置 ffmpeg 命令；Python 的 `imageio-ffmpeg` wheel 自带 ffmpeg，可直接转换。
+- Edge 不需要 AppID/AccessKey，但需要网络；代理可选。
+- 不能用命令行传中文文本（Windows 代码页/长度），helper 用 **stdin UTF-8** 读。
+- ffmpeg 临时输出如果扩展名是 `.tmp`，ffmpeg 猜不到格式会失败；要用 `.tmp.wav` 或 `-f wav`。
+
+**修法**
+- `src/edge-tts.js`：内容寻址缓存 WAV；spawn Python helper，stdin 传文本，解析 JSON。
+- `runtime/vrchat-edge-tts.py`：`edge-tts` 拉 MP3 → `imageio-ffmpeg` 转 24k 单声道 WAV；
+  缺依赖/网络失败给 `edge.missing-deps` / `edge.synth-failed` + hint。
+- `vrchat.voiceOut.provider`：`default`（语音页本地/云端）或 `edge`；
+  `voiceOut.edgeVoice/edgeRate/edgePitch/edgeProxy` 配置，设置页可选声音/语速/音调/代理。
+- Edge 在 `playVoice` 里独立分支，不要求 `socialV2.voice.tts.enabled`；失败仍然只忽略，chatbox 不受影响。
+- 不改全局 `socialV2.voice.tts.route`，QQ/桌宠仍走原 TTS；Edge 只服务 VRChat `voiceOut`。
+
+**真机验证**
+```text
+service.testVoice('你好，这是 VRChat Edge TTS 端到端测试。')
+→ ok:true, provider:"edge", voice:"zh-CN-XiaoxiaoNeural", durationMs:4776, device:"CABLE Input ..."
+```
+
+**残余**
+- Edge 依赖微软在线服务，偶发 401/503；按“忽略”处理，chatbox 仍在。
+- 首次使用需要 `python -m pip install edge-tts imageio-ffmpeg`；没装时测试语音会指出缺依赖。
+- Edge 只影响 VRChat 的 `voiceOut`；如果想让 QQ/桌宠也用 Edge，要另改全局 `socialV2.voice.tts.route`（本次未做）。
+
+## #134（2026-11-08）ASR 空结果也会触发模型：推理端过滤后每段空音频都烧 token
+
+**现象**
+- 推理端过滤非人声后，MOSS 常返回 `{text:"",segments:[]}`；
+- 旧 `handleAudio` 不检查内容，照样 `buildAsrContextBlock()`（写“没有识别出可用的文字”）并 `sendPromptNow`；
+- 结果每段空音频都叫醒 AI 一轮，既烧 token 又可能让 AI 对空气说话。
+
+**修法**
+- `handleAudio` 在 ASR 成功后先判断 `text.trim()` 与 `segments.length`；
+  两者都空 → 返回 `{ok:true, skipped:"empty-asr"}`，**不 sendPromptNow**，不截图等待。
+- 耳朵 helper 把 `/asr` 返回的 `skipped` 带进 `segment` 事件；插件日志写“空 ASR 跳过”，
+  不增加“已识别 N 段”计数。
+- ASR **失败**也已静默：只返回 code/hint、写 state/日志，不投“没听清”prompt。
+
+**验证**
+```text
+node scripts/test-vrchat-asr.mjs
+# 2.5 ASR 返回空：ok + skipped=empty-asr；prompts.length === 0
+```
+
+**注意**
+- 空结果不触发模型，但截图仍可能已经按下快门（与转写并行）；目前只丢弃，不重复使用。
+- 2026-11-08 17:30 更新：ASR **失败**也已改为完全静默（不投“没听清”prompt）；
+  只保留 `{ok:false, code, error, hint}`、`state.lastError` 和 plugin.log。
+
+## #135（2026-11-08）AI 思考慢：回复前单独显示「听到：…」
+
+2026-12-08 更新：已移除公开回显及停留设置，语音转写继续用于当前会话。聊天框和虚拟麦克风输出模型回复。
+
+**现象**
+- 语音触发后 AI 要思考几秒到几十秒；等它开口时，旁边的人已经不知道它在回哪句。
+
+**修法**
+- `handleAudio` 把非空 ASR 文本记到 `pendingHeard`（180 秒有效）。
+- `speak` 先 `announceHeard()`：
+  - `computeHeardDelay()` 优先等上一段 TTS 的预计结束；结束时间未知就按上一条 chatbox +2s 兜底；最多 15s。
+  - 发一条**只显示、不念**的 chatbox `听到：…`，不进 `playVoice`。
+  - 停留 `voiceOut.heardDisplayMs`（默认 2000ms），再发 AI 回复（chatbox + TTS）。
+- 回复 chatbox 成功后清掉 `pendingHeard`；preset 告诉模型只写回应、不要重复。
+- 设置页 `voiceOut.echoHeard` 可关，默认开。
+
+**验证**
+```text
+node scripts/test-vrchat.mjs   # 6.7：TTS 未结束等待 / 上一条消息 +2s / 15s 上限
+```
+
+**残余**
+- 只引用最近一条 ASR；多句连发时旧句会被覆盖。
+- 「听到」会占用约 2s 的回复前时间；觉得慢可以调小 `heardDisplayMs` 或关掉。
+- 这段只显示在 chatbox，不进入 TTS；AI 上下文本来就有 ASR 全文，不会困惑。
+
+## #136（2026-11-08）角色移动：插件只做 HTTP 适配，不把执行层焊进来
+
+2026-12-08 补记。移动任务的 HTTP `202` 表示已接收，旧执行层 `ok:null` 要在适配层规范化。执行结果用任务 ID 查询。空闲急停只归零，取消标记由当前任务持有。[修复案例](cases/2026-12-08-vrchat-move-async.md)
+
+**现象 / 需求**
+- 执行层已有独立服务 `vrchat-follow-agent`（本机 8765）：识别名字框、跟随、走/转、侦察、急停。
+- 需要让 AI 在“觉得要移动”时自己请求；以后换内存注入/纯视觉执行层，插件和对话协议不变。
+- 反例：插件自己去按键/注入、读执行层源码、把实现细节写进 prompt——都会把两层焊死。
+
+**修法**
+- 新增 `vrchat.move` 配置（`enabled/url/timeoutMs`，默认 8765）和 `vrchat_move` MCP 工具；
+  action：`follow / walk / turn / stop / locate / scout / status`。
+- 插件 `moveControl()` 只按契约映射到 HTTP：
+  - `follow`/`scout` 用 `wait:false` 异步，返回 task_id；模型用 `status` 查，避免 MCP 长时间阻塞。
+  - `walk`→`/move`，`turn`→`/look`，`stop`→`/stop`，`locate`→`/locate`，`status`→`/status`。
+- 409 → `vrchat.move-busy` + 先 status/stop 的 hint；不可达/非 2xx/`ok:false` 都有 code+hint。
+- `normalizeMoveUrl` 只允许回环地址，非回环回退默认，避免插件变成 SSRF 代理。
+- 设置页只做健康检查/急停，不轮询执行层；preset 明确“只有确实想移动才用，不要每轮都动”。
+
+**验证**
+```text
+node scripts/test-vrchat-move.mjs  # 假执行层：health/walk/follow/locate/status/409/关闭
+node scripts/test-vrchat-mcp.mjs   # 四工具；follow task_id；locate 名字；409 code/hint
+npm run test:audit                 # 158/158
+```
+
+**残余**
+- 执行层返回字段（task_id/plates）按契约兼容读取；换实现需保持或改适配器。
+- 插件不校验“真的动了”，只保证请求送达/返回可见；执行层窗口失焦会失败。
+- 执行层无鉴权，只应监听回环；不要把它暴露到公网。
+
+## #137（2026-11-09）耳朵短音过滤：2 秒以内不送 ASR
+
+**现象**
+- 能量 VAD 会把咳嗽、椅子声、半句话切成 0.4~1.5s 的段；旧 `minSpeechMs=400` 全部 POST 给 ASR，
+  既浪费推理，也可能让 AI 对半句话回应。
+
+**修法**
+- `ear.minSpeechMs` 默认 2000，配置归一化下限也是 2000；设置页新增“最短语音（毫秒）”字段（2000~5000）。
+- `runtime/vrchat-ear.py`：`--min-ms` 默认 2000，启动时 `max(2000, args.min_ms)` 兜底；
+  `finish()` 只在 `duration_ms >= min_ms` 时 `post_queue.put_nowait`，短段连 POST 都不会发。
+- 仍然是**能量 VAD**，不做人声分类；推理端过滤继续保留。
+
+**验证**
+```text
+node scripts/test-vrchat.mjs
+✅ 耳朵默认过滤 2 秒以内的短音
+✅ 旧配置/脏值也不能低于 2 秒
+✅ 设置页有最短语音（2 秒）字段
+python plugins/surfcore/runtime/vrchat-ear.py --selftest
+```
+
+**残余**
+- 段时长包含 300ms 预卷和 700ms 收尾静音，所以“刚好 2 秒”的口头话可能因预卷略过线；
+  要更严格可把 `minSpeechMs` 调到 2500。
+- 已运行的耳朵进程不会自动换阈值；改完点“重启耳朵”。
+- 低于 2 秒段直接丢弃，不保留“太短”事件；状态里看不到这些段，属预期。
+
+## #138（2026-11-10）ASR 解耦：别在菜单/prompt 里写死 MOSS，说话人标签要可关
+
+**现象 / 需求**
+- 设置页和 prompt 把 ASR 写成 `MOSS-Transcribe-Diarize`，换 Whisper/其它接口时看起来“必须用 MOSS”。
+- 但有说话人分离的接口才返回 `speakers`/`segments[].speaker`；单路 ASR 不该被 prompt 假设“有几个人”。
+
+**修法**
+- 设置页改成「语音识别（ASR）」：地址只要求**完整转写端点**；只填 origin 才补
+  `/v1/audio/transcriptions`；`/health` 可选（404/405 提示直接转写，不阻塞）。
+- 代码/hint 统一说“ASR 服务”，不再给 `python server.py --port 8099` 这类实现命令。
+- 新增 `asr.diarization`（默认 true）：
+  - true：读 `speakers`/`segments[].speaker`，prompt 才提 S01/S02 临时编号；
+  - false：忽略说话人字段，按 `text` 整段，prompt 明确“没有说话人分离，不要假设是谁说的”；
+  - 即使 true，接口没返回标签也自动按单路处理。
+- `buildAsrContextBlock` 按 `diarization` + 实际标签分支，不再无条件写死“S01/S02”和“MOSS”。
+- 返回体加 `diarization`，方便调用方知道这轮是哪种上下文。
+
+**验证**
+```text
+node scripts/test-vrchat.mjs
+✅ 关闭说话人识别后不再提 S01/S02
+✅ 关闭后按整段文本，不按说话人分段
+✅ 设置页有说话人识别开关
+
+node scripts/test-vrchat-asr.mjs
+✅ 没有 /health 的 ASR 不阻塞，提示直接转写
+npm run test:audit
+```
+
+**残余**
+- 契约仍是 `text`/`segments`/`speakers`；完全不同的返回格式要在适配层转，不能直接换。
+- `diarization=true` 但接口偶尔返回错编号时，prompt 只能提醒“编号不代表身份”，不能纠正。
+- 设置页默认 URL 仍是 8099，但只是示例；换服务改 URL 即可。

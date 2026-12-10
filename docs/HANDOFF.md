@@ -5,6 +5,65 @@
 
 ---
 
+## 快照（2026-12-08，VRChat 火山云端 TTS）
+
+- 语音页配置保存在桥接 `config.json`。VRChat 共享 TTS 从该文件读取，兼容统一配置中的旧字段。旧路径漏读 TTS 开关时会跳过语音。
+- 本机火山语音服务在 `8767`，实测合成 WAV 正常，VRChat 共享路径专项回归通过。[修复案例](cases/2026-12-08-vrchat-cloud-tts-config.md)
+
+---
+
+## 快照（2026-12-08，VRChat Edge 语音延迟）
+
+- Edge TTS 已改成边接收、边解码、边播放。一份真实 Edge 音频长 5.64 秒，隔离设备首块耗时 2.46 秒，重复调用命中 WAV 缓存。
+- `vrchat_say` 在 OSC 聊天框发出后返回，语音在后台按序播放。测试中，即使首条 TTS 被挂起，下一条聊天框也能发出。
+- 已删除回复前的「听到」回显及设置，ASR 只给当前会话提供上下文。
+- DSH 在工具执行前等待上级 Git 工作区的快照超时。已将 VRChat 专用工作区的 Git 范围隔离，现有会话缓存的 Git 根会在新会话中更新。见 [快照案例](cases/2026-12-08-vrchat-workspace-snapshot.md)。
+
+---
+
+## 快照（2026-12-07，ARDY 自然语言动作）
+
+- `feat/vrchat-motion` 从 VRChat 分支的 `3ba93da` 开出。播放器在 `fae2243` 引入，设置、MCP 与插件接口在 `85d4afb` 接通。
+- ARDY 原始 HTTP 处理器回放了一份 180 帧真实 SOMA77 文件。本机测试套接字收到 GlassVR 头、双手以及身体 OSC 数据。无效 NPZ 返回结构化错误，未发出姿态包。
+- 待在 DSH 重启后、VRChat VR 模式已完成 FBT 校准的环境里验收实际动作。旧工作区的 DSH 插件链接仍指向原目录。
+- 配置、测试、回滚与发布交接见 [案例](cases/2026-12-07-vrchat-ardy-motion.md)。
+- 同参数下 Studio 与动作 HTTP 服务输出一致。隔离回放帧间隔稳定，实机存在桌面模拟器与 ARDY 播放器共用端口的问题。待用单一姿态输出端验收。
+- 桌面模拟器已接管动作姿态输出。已移除 Surfcore 的独立播放器和内置姿态库，原 Python 入口只保留本机 HTTP 转发。
+
+---
+
+## 快照：2026-11-08 07:35（VRChat 第一步：看见 + 听见 + 说话；代码完成，待重启 DSH 装 UI）
+
+### 当前事实
+
+- **分支/工作区**：`D:\ProgramProject\Python\surfcore-vrchat\surfcore` @ `feat/vrchat-vision`；live 插件 junction 指向本仓库。
+- **本批**：
+  - 看见：`vrchat_observe` 截图、P 热键、每轮现场提示、新进程新会话；
+  - 听见：`runtime/vrchat-ear.py`（WASAPI Loopback 听扬声器 + VAD → `/vrchat-api/asr` → 任意兼容 ASR）；
+  - 说话：`src/vrchat-osc.js`（chatbox 9000）+ MCP `vrchat_say` + `runtime/vrchat-voice.py`（TTS → CABLE Input，失败忽略）；
+  - 设置页 VRChat：ASR 地址/测试、耳朵设备/阈值、OSC 地址/端口/测试、虚拟麦克风设备/音量/测试。
+- **测试**：`npm run test:audit` **158/158**；VRChat 五个回归（`test-vrchat` / `-service` / `-mcp` / `-asr` / `-move`）全绿；
+  真实 ASR 转写、真实 UDP OSC、Python 播放 `CABLE Input`、移动执行层 health 均手工验证。
+- **未验证**：重启 DSH 后的真机 UI、VRChat chatbox 实际显示、TTS 需要用户先在「设置 → 语音」开启并启动 voxd/云端。
+- **已知**：当前这台机器没有 `socialV2.voice.tts` 配置、voxd 8765 未监听，所以现在只会发 chatbox，语音按设计忽略。
+
+### 下一步（按顺序）
+
+1. **重启 DSH**（新 MCP 工具 `vrchat_say`、新 UI、`/speak` 只在启动时装配）；
+2. VRChat 已开且 OSC Enabled（UDP 9000 已监听）→ 设置页 VRChat：
+   - 耳朵应显示「运行中 · 已识别 N 段」；
+   - 点「测试聊天框」→ 游戏 chatbox 出现测试文字；
+   - 想听语音：先到「设置 → 语音」开 TTS、启动 voxd，再点「测试语音」；
+3. DSH VRChat 会话里让模型调用 `vrchat_say`，确认 chatbox + 语音（若有）+ 不重复最终文本。
+
+### 回滚
+
+- 只关功能：`~/.dsh/surfcore/config.json` 的 `vrchat.enabled=false` / `osc.enabled=false` / `voiceOut.enabled=false`；
+- 装机回滚：恢复 `~/.dsh/profiles/<profile>/cordis.patch.yml.bak-*`，删 `mcp-vrchat` / `preset-vrchat` 行，重启；
+- 代码：revert 本批提交（含生成的 `presets/vrchat.patch.yml`）。
+
+---
+
 ## 快照：2026-11-05 17:45（向量记忆 UI / 一键启动自检 / 完整重建）
 
 ### 当前事实

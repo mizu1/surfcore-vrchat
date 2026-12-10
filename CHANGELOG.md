@@ -1,3 +1,48 @@
+## [Unreleased] - VRChat 第一步：看见世界（2026-11-08）
+
+### 新增
+
+- 新增 VRChat 接入（实验）：检测 VRChat 进程，每次新进程开一条新的 DSH 会话（`vrchat` preset）。
+- 每轮提示词注入【VRChat 现场】：PID/窗口/前台、能看什么、看不到什么、这一轮为什么被叫醒。
+- 新增 MCP 工具 `vrchat_observe`（截 VRChat 客户区返回图像）与 `vrchat_status`。
+- VRChat 在前台时按 `P`：截图 + 提示自动送进当前会话；按住/连按 1.5 秒内节流。
+- 新增本地令牌接口 `/dsh-surfcore/vrchat-api/*`：`attach` / `say` / `observe` / `hotkey` / `events` / `status`；
+  `host.json` 发现文件随 DSH 端口漂移重写。
+- 新 preset `vrchat` + `vrchat-tool-guard`：无本地工具，只允许 `mcp__vrchat__*`、只读联网与无害模型侧工具；
+  QQ 会话拿不到 vrchat 工具，VRChat 会话也拿不到 QQ 发送工具。
+- 主人在 VRChat 时，**主人 QQ 私聊**提示词会带一句场景说明（群聊不注入，避免泄露行踪）。
+- 配置新增 `vrchat` 段（默认开启；`enabled=false` 可完全关闭）。
+- 设置页新增独立「VRChat」标签：运行状态（PID/前台/会话/监视器/热键/最近错误）、测试截图预览、
+  开新对话、重启监视器、打开截图目录，以及接入/热键/截图/隐私参数。人设与规则仍在 `vrchat` preset 里。
+- 新增 VRChat 语音识别（MOSS-Transcribe-Diarize）：设置页填 ASR 地址；VRChat 侧一句话结束后
+  POST 音频到 `/dsh-surfcore/vrchat-api/asr`，转写结果（说话人/时间/文本）作为上下文，
+  并同时截一张游戏画面一起送进会话；支持 WAV / MP3 / FLAC / OGG 与 16k PCM（自动包 WAV）。
+- 新增 VRChat「耳朵」：VRChat 运行时用 WASAPI Loopback 听扬声器输出（不是麦克风），
+  能量 VAD 切句后自动走 MOSS ASR；设置页可选设备、阈值、静音、最长段，安装依赖/重启监听；
+  只在游戏进程存在时启动，退出即停。
+- 耳朵人声过滤已回退（2026-11-08）：采集端不内置 Silero/频谱过滤，人声/非人声由推理端处理。
+- 修复云端语音包：`voices/` 目录缺失时音色 ID 静默没落盘，导致填了 AppID/AccessKey 仍提示“没配置”；
+  现在保存会自动补 `voices/age12-cloud/voice.json`，启动报错会指出缺哪个字段。
+- 新增 VRChat「说话」：OSC chatbox（默认 9000）+ MCP `vrchat_say`；同一句话同时用
+  SurfCore TTS 播放到 CABLE Input（虚拟麦克风），语音失败自动忽略，chatbox 不受影响。
+- VRChat 语音输出新增 **Edge TTS** 选项：`voiceOut.provider=edge` 时直接走微软在线语音
+  （免费、无需密钥，可选晓晓/云希/晓伊/七海/Aria、语速/音调/代理）；云端 503 时可兜底。
+- ASR 返回空（无 text/segments）不再触发模型回合，返回 `skipped:"empty-asr"`；
+  推理端过滤非人声后不会每段空音频都叫醒 AI 烧 token。
+- ASR 失败也完全静默：只返回 code/hint、写 `state.lastError` 和日志，不再投“没听清”prompt。
+- AI 回复前单独显示最近一条 ASR：`voiceOut.echoHeard=true`，等上一段 TTS 结束/2s 兜底后，
+  发一条只显示不念的 chatbox「听到：…」，停留 2s 再发 AI 回复；TTS 只念回复，设置页可关。
+- VRChat 角色移动：新增 `vrchat_move`（follow/walk/turn/stop/locate/scout/status），插件只把请求
+  转给本机执行层（默认 127.0.0.1:8765），不实现/不假设内存注入或视觉；执行层可替换，AI 协议不变。
+- 耳朵最短语音提高到 2 秒：`ear.minSpeechMs` 默认/最低 2000，短于 2 秒的片段直接丢弃，
+  不 POST ASR、不触发模型；Python 采集端也 clamp，旧配置无法绕过。
+- ASR 解耦：设置页/提示词不再写死 MOSS，只要输入/输出契约兼容即可换实现；
+  `/health` 变为可选；新增 `asr.diarization` 开关，关闭后按单路转写、prompt 不再假设说话人。
+
+### 未做
+
+- 世界名解析、真实 VRChat 端到端验收。
+
 ## [0.8.9] - 2026-11-07
 
 ### 向量记忆

@@ -14,6 +14,114 @@
 
 ## 待发布
 
+### 批次 2026-11-10 21:20 · VRChat 接入：看见 + 听见 + 说话 + 移动 + ASR 解耦（实验）
+<!-- release-batch: start=2026-11-08T03:20+08:00 end=2026-11-10T21:20+08:00 commits=4ace8bc..9424bbf -->
+
+**覆盖提交**：`4ace8bc`（主体）、`81a2faa`（关闭态/冒烟补强）、`41f3184`（会话生命周期/隐私）、`9885bed`（陌生人场景）、
+`c49bb7a`（真机修复：prompt signal + P 热键截获）、`d4d1bb5`/`2b6d918`（设置页 VRChat 标签）、
+`f8a0ed8`（ASR 接入初版）、`a2691f1`（耳朵 WASAPI Loopback）、`62b2917`（OSC chatbox + vrchat_say + 虚拟麦克风语音）、
+`9839924`（mcp-vrchat 工具超时 120s）、`23a599e`（OSC 真机不显示修复：T/F + 先关 typing + 2 参数）、
+`104c023`（云端语音包音色 ID 没落盘修复）、`7485859`（Edge TTS 兜底）、`2022755`（空 ASR 不触发模型）、
+`9fff1a2`（ASR 失败完全静默）、`ebb7b2e`（「听到」前缀初版）、`96db9fb`（改为回复前单独显示、不念）、
+`76dc1e3`（角色移动解耦 + vrchat_move）、`3ab50e9`（耳朵 <2s 短音过滤）、`9424bbf`（ASR 解耦 + 说话人开关）；
+分支 `feat/vrchat-vision`，基于 `main` @ `0ce8580`；未合 dev/main。
+
+> 2026-11-08 09:10：耳朵 Silero/频谱人声过滤已回退（采集端只做能量 VAD 切句），
+> 过滤由推理端处理；本批次不含后续过滤提交。
+**建议**：**0.9.0（minor，实验功能）**——新增平台与会话类型；不改现有 QQ/B站/桌宠行为。
+**改动层级**：实现层 + 新接口（新 MCP、新 preset、新 unified 配置段 `vrchat`、新本地 API）；现有接口向后兼容。
+
+**改了什么**：
+- 插件：`lib/vrchat.js`（进程监视/新会话/截图/P 热键/outbox/state）、`lib/vrchat-api.js`（本地令牌接口）；
+  `lib/index.js` 接线 + overview 增加 `vrchat` 只读段；`lib/store.js` 增加默认配置。
+- 纯逻辑：`src/vrchat-scene.js`（事件解析/状态机/现场提示/首轮人格/路径/节流）。
+- PowerShell：`plugins/surfcore/runtime/vrchat-watch.ps1`、`vrchat-capture.ps1`（均 UTF-8 BOM）。
+- MCP：`src/mcp-vrchat.js`（`vrchat_observe` / `vrchat_status`）；`scripts/setup-dsh.mjs` 挂第 4 个 MCP。
+- preset：`dsh/agent-presets/vrchat/` + `plugins/surfcore/vrchat-tool-guard.mjs` + 生成物 `presets/vrchat.patch.yml`；
+  `scripts/build-agent-preset-patches.mjs` 支持每个 preset 不同守卫。
+- 桥接：`src/bridge.js` 只在**主人私聊**注入“主人在 VRChat”提示（群聊不注入）。
+- 设置页：新增独立「VRChat」标签（`VrchatTab`，排在桌宠后）：运行状态、测试截图预览、开新对话、
+  重启监视器、打开截图目录、接入/热键/截图/隐私参数；宿主新增 `/dsh-surfcore/api/vrchat/*`。
+- 语音识别：`src/vrchat-asr.js`（结果收敛/上下文/WAV 封装）；`vrchat.asr` 配置；
+  `/dsh-surfcore/vrchat-api/asr` 接收原始音频 → 调任意兼容 ASR 的完整转写端点
+  → 说话人/时间/文本作为上下文 + 并行截图 → 送会话；`/health` 可选，设置页可关说话人识别。
+- ASR 解耦：菜单/prompt 不再写死 MOSS；`asr.diarization=false` 按单路转写，prompt 不假设说话人。
+- ASR 空结果（无 text/segments）返回 `skipped:"empty-asr"`，不触发模型回合；推理端过滤后不再每段空音频烧 token。
+- ASR 失败也完全静默：只返回 code/hint、写 state/日志，不再投“没听清”prompt。
+- 耳朵：`runtime/vrchat-ear.py`（pyaudiowpatch WASAPI Loopback + 能量 VAD + 后台 POST 队列）；
+  `vrchat.ear` 配置；VRChat 进程存在时自动启动、退出即停；设置页设备枚举/阈值/静音/最长段/最短语音、
+  安装依赖、重启耳朵；不需要麦克风，听的是扬声器输出。
+- 耳朵最短语音默认/最低 2000ms（`ear.minSpeechMs`）；短于 2 秒的段直接丢弃，不 POST ASR、不触发模型；
+  Python 采集端也 clamp，旧配置无法绕过。
+- 附带修复：云端语音包 `voices/` 缺失时音色 ID 静默没落盘，导致填了 AppID/AccessKey 仍提示“没配置”；
+  `src/voice-packs.js` 保存时自动补 `voices/age12-cloud/voice.json`，启动错误列出缺哪个字段；
+  `test-voice-cloud-credentials.mjs` 增加删 voices 目录的回归。
+- 说话：`src/vrchat-osc.js`（OSC chatbox 编码/144 截断）；`vrchat.osc` + `vrchat.voiceOut` 配置；
+  `/dsh-surfcore/vrchat-api/speak`；MCP `vrchat_say`；`runtime/vrchat-voice.py` 把 TTS WAV
+  播放到 CABLE Input；语音失败 `ignored:true`，chatbox 不受影响；设置页测试聊天框/语音。
+- 回复前单独显示听到的话：`voiceOut.echoHeard`（默认开）+ `heardDisplayMs`（默认 2000）；
+  `speak` 先等上一段 TTS 结束/上一条 chatbox +2s 兜底，发只显示不念的 chatbox「听到：…」，
+  停留 2s 再发 AI 回复；TTS 只念回复，AI 上下文不变。
+- 角色移动：`vrchat.move`（enabled/url/timeoutMs，默认 127.0.0.1:8765）+ MCP `vrchat_move`
+  （follow/walk/turn/stop/locate/scout/status）；插件只做 HTTP 适配，执行层可换；follow/scout 异步，
+  409/不可达带 code+hint；只允许回环 URL；设置页测试/急停。
+- Edge TTS：`src/edge-tts.js` + `runtime/vrchat-edge-tts.py`（edge-tts → MP3 → imageio-ffmpeg → WAV）；
+  `voiceOut.provider=default|edge`、edgeVoice/edgeRate/edgePitch/edgeProxy；不依赖云端密钥，
+  云端 503 时兜底；设置页可选声音/语速/音调/代理。
+- 文档：`docs/cases/2026-11-08-vrchat-vision-step1.md`、`docs/cases/2026-11-08-vrchat-asr-context.md`、
+  `docs/cases/2026-11-08-vrchat-ear-loopback.md`、`docs/cases/2026-11-08-vrchat-osc-voice.md`、
+  `docs/guides/SUBSYSTEM-VRCHAT.md`；README/CHANGELOG/ROADMAP/HANDOFF/FOLDER_MAP/索引同步。
+
+**测过什么、结果**：
+```text
+node scripts/test-vrchat.mjs           # 纯逻辑/接口/preset/setup 静态契约 + OSC 编码/144 截断，全绿
+node scripts/test-vrchat-service.mjs   # 假 ctx + 真 UDP：chatbox/typing、TTS 未开启仍发 chatbox，全绿
+node scripts/test-vrchat-mcp.mjs       # 真 stdio MCP + 假插件：observe image、vrchat_say、vrchat_move（task_id/名字/409）、语音失败忽略，全绿
+node scripts/test-vrchat-asr.mjs       # 假 ASR：WAV/PCM→上下文+prompt、空 ASR/失败均不触发 prompt、无 /health、Python 耳朵 VAD selftest，全绿
+node scripts/test-vrchat-move.mjs      # 假执行层：health/walk/follow(wait=false)/locate/status/409/关闭，全绿
+node scripts/test-agent-preset-patches.mjs  # 3 个 preset + 守卫裸说明符，全绿
+node scripts/test-audit-setup.mjs      # 第 4 个 MCP 幂等/回滚，PASS
+npm run test:audit                     # 158/158 scripts passed（exit 0）
+powershell .../vrchat-capture.ps1 -Target screen  # 1920×1080 → 1280×720 ~100KB JPEG，ok:true
+python .../vrchat-ear.py --selftest    # 合成音频切句，segments 非空
+python .../vrchat-voice.py --list-output / --play test.wav --device "CABLE Input"  # 播放 ok
+echo "你好" | python .../vrchat-edge-tts.py --voice zh-CN-XiaoxiaoNeural --out test.wav  # Edge WAV ok
+真机：UDP 9000 由 VRChat PID 监听；测试 chatbox 包已发出；假 voxd → WAV → CABLE Input 播放 650ms，ok
+真机 Edge：service.testVoice → ok:true provider=edge durationMs=4776 device=CABLE Input，播放 4916ms
+```
+注：`test-setup-dsh-idempotent.mjs` 在本机因 PATH 里没有 `dsh.cmd` 会被回滚（环境性），不在 `test:audit`。
+
+**完整逻辑与爆炸半径**：见 case 文档 §链路/§机制/§爆炸半径（新增 1 个常驻 PowerShell + 1 个 MCP 进程；
+新增 `~/.dsh/surfcore/vrchat/` 运行态；不改 QQ/B站 配置与记忆；群聊不泄露主人在 VRChat）。
+
+**失败路径（用户看到什么 / 下一步）**：
+- `vrchat.preset-missing` → hint 指向 `setup-dsh.mjs` + 重启；`vrchat.session-unavailable` → 5 秒自动重试一次。
+- 截图失败（not-running / not-foreground / minimized）→ `/status.lastError` + 下一轮提示词让模型如实说没看到；
+  P 失败会把 code/hint 交给模型，不编画面。
+- MCP：host.json 缺失/失败 → 工具返回可行动文案；`/observe` 保留 code/hint。
+- 接口：统一 `{ok:false, code, error, hint}`；401/403/415/404 都有 code。
+
+**真机实测（2026-11-08 04:40，VRChat PID 6208/20120）**：
+- 监视器能检测进程/PID、能按 P 截图（`~/.dsh/surfcore/vrchat/shots/` 有 ~70KB JPEG，全屏正常）；
+- 但首轮 prompt 抛 `throwIfAborted`（DSH rc.5 签名要求 signal），已修 `c49bb7a`；
+- 按 P 会同时打开 VRChat 表情菜单，已改用 `RegisterHotKey` 截获（只在游戏前台注册）。
+- 修复后**尚未重启 DSH 复验**“新会话自动出现并开始回合 / 截图里没有菜单”。
+
+**没验证 / 风险**：
+- 修复后的真实回合与 P 截图（需重启 DSH 后再验一次）。
+- 新 preset/MCP 已在 desktop profile 安装，但插件修复代码尚未在运行中的 DSH 里加载。
+- P 现在会在 VRChat 前台被截获：不能在该窗口文本框里打字母 P；需要打字就改 `vrchat.hotkey.key`（如 F9）。
+- 多屏/DPI/独占全屏只验了本次全屏（正常）；其它组合仍需实机。
+- 没有自动归档旧会话（每个进程一条，长期会积累）。
+- 语音输入/输出、chatbox/OSC、世界名解析未做。
+
+**重启**：`node scripts/setup-dsh.mjs desktop` → **重启 DSH**（preset/MCP 启动时装配）；插件本身随 DSH 加载。
+
+**case**：`docs/cases/2026-11-08-vrchat-vision-step1.md`
+**使用说明**：`docs/guides/SUBSYSTEM-VRCHAT.md`
+
+---
+
 > **2026-11-03 04:05：v0.8.7 已发布**，覆盖本表截至该时间的全部待发布批次（0.8.6 以来全部 dev，74 commits）。
 > 以下批次保留作追溯；后续新批次继续加在最上面。
 

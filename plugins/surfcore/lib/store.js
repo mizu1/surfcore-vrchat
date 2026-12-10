@@ -25,6 +25,7 @@ import { DEFAULT_MEMORY_CARD_CONFIG, normalizeMemoryCardConfig } from '../../../
 import { DEFAULT_VECTOR_MEMORY_CONFIG, normalizeVectorMemoryConfig } from '../../../src/vector-memory.js';
 import { normalizeCardMode } from '../../../src/share-mode.js';
 import { normalizeClockText, normalizeWindow } from '../tools/lib/time-window.mjs';
+import { DEFAULT_VRCHAT_CONFIG } from '../../../src/vrchat-scene.js';
 
 export const MASK = '********';
 
@@ -138,6 +139,72 @@ export const DEFAULT_UNIFIED = {
   },
   // 向量记忆（独立存储）：与 memoryCard 并列，各自有开关；memory.mode 决定读哪套。
   vectorMemory: { ...DEFAULT_VECTOR_MEMORY_CONFIG, packLinks: { ...DEFAULT_VECTOR_MEMORY_CONFIG.packLinks } },
+  // VRChat（2026-11-08 第一步：看见世界）。
+  // 只放「怎么接入」，不放人设/规则：人格与规则在 dsh/agent-presets/vrchat/。
+  // 关闭后不再监视进程、不建会话；已存在的会话仍留在 DSH 里可回看。
+  vrchat: {
+    enabled: true,
+    autoDetect: true,
+    newSessionPerProcess: true,
+    noticeInPrivateChat: true,
+    preset: 'vrchat',
+    workspaceTitle: 'VRChat',
+    ownerDisplayName: DEFAULT_VRCHAT_CONFIG.ownerDisplayName,
+    replyMaxChars: 180,
+    capture: {
+      target: 'vrchat',
+      requireForeground: true,
+      maxWidth: 1280,
+      format: 'jpeg',
+      quality: 82,
+      timeoutMs: 25000,
+    },
+    hotkey: { enabled: true, key: 'P', minGapMs: 1500 },
+    // ASR 兼容接口（完整转写端点；只填 base 会自动补 /v1/audio/transcriptions）。
+    asr: {
+      enabled: true,
+      url: 'http://127.0.0.1:8099/v1/audio/transcriptions',
+      requestFormat: 'raw',
+      timeoutMs: 180000,
+      autoScreenshot: true,
+      diarization: true,
+    },
+    // 耳朵：WASAPI Loopback 听默认扬声器，VAD 切句后 POST /vrchat-api/asr。
+    ear: {
+      enabled: true,
+      device: '',
+      thresholdDb: -38,
+      silenceMs: 700,
+      minSpeechMs: 2000,
+      maxSegmentMs: 15000,
+      python: '',
+    },
+    // 说话：VRChat OSC chatbox + TTS 播放到虚拟麦克风（VB-Cable CABLE Input）。
+    osc: {
+      enabled: true,
+      host: '127.0.0.1',
+      port: 9000,
+      maxChars: 144,
+    },
+    voiceOut: {
+      enabled: true,
+      device: 'CABLE Input',
+      volume: 1,
+      maxChars: 120,
+      provider: 'default',
+      edgeVoice: 'zh-CN-XiaoxiaoNeural',
+      edgeRate: '+0%',
+      edgePitch: '+0Hz',
+      edgeProxy: '',
+    },
+    // 角色移动/跟随执行层（vrchat-follow-agent）；插件只发 HTTP，不关心内部实现。
+    move: {
+      enabled: true,
+      url: 'http://127.0.0.1:8765',
+      timeoutMs: 30000,
+    },
+    motion: { ...DEFAULT_VRCHAT_CONFIG.motion },
+  },
   extensions: { enabled: true, disabled: [] },
   platforms: {
     enabled: ['qq', 'bili'],

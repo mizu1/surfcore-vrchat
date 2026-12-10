@@ -203,6 +203,20 @@ const tests = [
   // ⚠️ 这条以前**不在任何门禁里**（也没有 npm script），结果 qq-chat-v2.patch.yml 悄悄落后于源：
   // 工作树里的源已经有「对话收尾」段，装进 DSH 的那份没有。教训见 PITFALLS #71。
   'test-agent-preset-patches.mjs',
+  // VRChat 接入（2026-11-08 第一步：看见世界）：进程状态机 / 提示词 / 截图路径校验 /
+  // 热键节流 / vrchat 守卫 / 本地令牌接口 / preset-patch-setup 静态契约。
+  // 不连真实 VRChat，也不写 ~/.dsh。
+  'test-vrchat.mjs',
+  // VRChat 服务端行为（假 ctx）：新进程 → 新会话（preset/workspace）→ 首轮人格+现场 →
+  // say/回复 outbox → 新 PID 换会话 → 缺 preset fail-closed。不启 PowerShell、不碰真实 ~/.dsh。
+  'test-vrchat-service.mjs',
+  // VRChat ASR：假 MOSS 服务 + 真 handleAudio（WAV/PCM/失败/关闭），断言上下文与 prompt。
+  'test-vrchat-asr.mjs',
+  // VRChat 角色移动适配层：假执行层断言动作→HTTP 映射、409/关闭；不操作真实角色。
+  'test-vrchat-move.mjs',
+  'test-vrchat-motion.mjs',
+  // VRChat MCP 行为：spawn 真实 stdio server + 本机假插件，断言 image 块、code/hint 透传、status。
+  'test-vrchat-mcp.mjs',
   // 插件 → 核心模块的引用一致性（PITFALLS #68）：`?rev=` 必须三处一致、不许裸引用，
   // 并把"改了热重载也不生效"的核心模块清单打出来（2026-10-26 新增）。
   'test-core-rev-sync.mjs',

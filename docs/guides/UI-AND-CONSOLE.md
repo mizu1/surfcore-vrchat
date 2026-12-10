@@ -20,7 +20,7 @@
 
 页面本体是 `QQBIliWhaleSection`（`client.js:4079`）。它不是一个「表单页」，而是**一个带草稿的配置编辑器 + 若干运行时操作台**拼在一个壳里：
 
-- 壳：`qbw-app` → `qbw-head`（标题 + 版本徽标 + 三颗状态点）→ `qbw-tabs`（14 个按钮）→ `qbw-body`（`max-height:min(68vh,760px)` 内部滚动，`client.js:45`）→ `qbw-foot`（保存条，`position:sticky`，`client.js:73`）。
+- 壳：`qbw-app` → `qbw-head`（标题 + 版本徽标 + 四颗状态点）→ `qbw-tabs`（15 个按钮）→ `qbw-body`（`max-height:min(68vh,760px)` 内部滚动，`client.js:45`）→ `qbw-foot`（保存条，`position:sticky`，`client.js:73`）。
 - 数据流：`本组件 ⇄ /dsh-surfcore/api/*（同源 fetch）⇄ 三份原生配置`（`client.js:7-9`、`client.js:28`）。
 - 三份配置分别对应三个草稿 state：`qq`（`<surfcore>/config.json`）、`bili`（`~/.dsh/surfcore/bili.config.json`）、`unified`（跨域合体配置）；读取入口统一在 `loadConfig()`（`client.js:4124-4133`），一次 `GET /config` 把三份都拿回来。
 - 挂载位置：`ctx.slots.register({name:"settings.section", id:"surfcore", order:7, label:() => "SurfCore"})`（`client.js:4325-4337`）。
@@ -28,7 +28,10 @@
 
 ### 1. 标签页总览
 
-`TABS` 是**唯一**的标签定义（`client.js:4061-4076`），共 14 项。要点先说清：
+`TABS` 是**唯一**的标签定义（`client.js:4061-4076`），共 15 项。要点先说清：
+
+> **2026-11-08 追加**：第 7 个标签 `vrchat`（`VrchatTab`），总数变为 **15**；它排在「桌宠」之后。
+> 本页其余行号与表格是 2026-10-26 的快照，没有整体重编；VRChat 页的控件见 §2.7b。
 
 1. **代码里没有 icon 字段**。`TABS` 每项只有 `[id, 标题]` 两个元素，渲染时只输出文字（`client.js:4281-4283`），没有图标、没有 `disabled`、没有权限位。
 2. **代码里也没有「是否高级」标记**。判断一个标签页「高级不高级」只能看它是否把主体塞进了 `AdvancedSettings` 抽屉（`client.js:380-382`，本质是默认折叠的 `Section`）。
@@ -254,6 +257,23 @@
 | **安装设置** | 安装包地址（zip 本地路径或 http(s)）、Electron 路径、安装目录（留空 = `~/.dsh/surfcore/pet/app`） | 3 个 text + 保存设置 | `POST /pet/config`（`client.js:4009-4019`） |
 | **对话** | 在线徽标 + 是否主动搭话载体；角色/模型/语音路由/历史条数；专注模式（switch，即时调用）、启用桌宠对话、写进记忆卡、文本回复上限、语音回复上限、上下文轮数、思考强度（off/low/high/max） | switch/number/select | 专注模式 `POST /pet/focus {enabled}`（`client.js:3977-3986`，**立即生效、不走底部保存**）；其余写 `unified.pet.chat.*`（`client.js:4036-4049`） |
 | **内置形象** | 形像 chips（`st.skins`） | 只读 | `client.js:4053-4056` |
+
+#### 2.7b VRChat `vrchat`（`VrchatTab`，2026-11-08 新增）
+
+VRChat 的**人设与说话规则不在这里**：它们在 `dsh/agent-presets/vrchat/agent.cordis.yml`，这样设置页只负责“接入”。
+
+| 卡片 | 字段 | 控件 | 端点 / 键 |
+| --- | --- | --- | --- |
+| **运行状态** | 接入开关 / 游戏 PID + 前台 / 当前会话 / 监视器 / 热键 / 截图参数 / 最近错误 | 只读 + 按钮 | `GET /dsh-surfcore/api/vrchat/status`（3 秒轮询） |
+| 同上 | 测试截图（内嵌预览）、开新对话（force attach）、重启监视器、打开截图目录 | 按钮 | `POST /vrchat/observe`、`/vrchat/attach`、`/vrchat/restart-watcher`、`/vrchat/open-shots` |
+| **接入设置** | 启用接入、自动检测（均带「重启」badge）；P 热键开关/单字符键/节流；截图目标/宽度/格式/质量/是否要求前台；回复上限；主人私聊提示；只读显示 preset | switch/text/number/select | 写 `unified.vrchat.*`，随底部保存；`enabled`/`autoDetect` 重启 DSH 生效，热键 key 改完点「重启监视器」，其余 5 秒内热生效 |
+| **语音识别（ASR）** | 启用语音识别、ASR 地址、超时、收到语音自动截图、**说话人识别（多说话人）**；**测试 ASR 连接**（优先只读 `/health`，没有该端点时提示直接转写） | switch/text/number + 按钮 | `unified.vrchat.asr.*`；`POST /vrchat/asr-test`；外部音频入口 `/dsh-surfcore/vrchat-api/asr` |
+| **耳朵（听游戏里的人说话）** | 启用、监听设备（Loopback 下拉）、阈值 dBFS、句尾静音、单段最长、**最短语音（默认/最低 2 秒）**；刷新设备/安装依赖/重启耳朵 | switch/select/number + 按钮 | `unified.vrchat.ear.*`；`GET /vrchat/ear-devices`、`POST /vrchat/ear-install`、`/vrchat/ear-restart` |
+| **OSC / 聊天框与语音** | 启用 OSC、地址、端口（9000）、测试聊天框；启用虚拟麦克风语音、TTS 引擎（插件默认/Edge）、Edge 声音/语速/音调/代理、**回复前显示听到的话 + 停留时间**、播放设备（CABLE Input）、音量、测试语音 | switch/text/number/select + 按钮 | `unified.vrchat.osc.*` / `voiceOut.*`；`POST /vrchat/chatbox-test`、`/vrchat/voice-test`、`GET /vrchat/voice-devices`；MCP `vrchat_say` |
+| **角色移动（外部执行层）** | 启用角色移动、移动服务地址（默认 127.0.0.1:8765）、测试移动服务（`/health`）、急停（`/stop`） | switch/text + 按钮 | `unified.vrchat.move.*`；`POST /vrchat/move-test`、`/vrchat/move`；MCP `vrchat_move` |
+
+> 失败路径：截图失败由 `POST /vrchat/observe` 返回 `{ok:false, code, error, hint}`，页面红字展示，不吞成 console。
+> 需要令牌的外部注入器界面仍用 `/dsh-surfcore/vrchat-api/*`，与本页 API 是两套（前者无 DSH 会话 Cookie）。
 
 #### 2.8 Token 额度 `tokens`（`TokenTab`，`client.js:3823-3944`）
 

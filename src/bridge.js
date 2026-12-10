@@ -76,6 +76,7 @@ import { createTurnGuard } from './turn-guard.js';
 import { createGateEventStore } from './gate-events.js';
 import { normalizeAllowlist, pickBacklogSessions } from './allowlist.js';
 import { pickPeerAlias, buildPeerAliasTag } from './callname.js';
+import { buildVrchatCrossPlatformNotice } from './vrchat-scene.js';
 import { buildPersonaIdentity, personaNameFromCard } from './persona-identity.js';
 import { evaluateWakeBudget, evaluateOutbound, isFreeWakeReason, localDayStart } from './token-guard.js';
 import {
@@ -3191,6 +3192,39 @@ async function main() {
     if (!block) return promptText;
     if (String(promptText).includes('【身份对齐')) return promptText;
     return `${block}\n\n${promptText}`;
+  }
+
+  // ── VRChat 跨场景提示（2026-11-08）────────────────────────────────────────
+  // 插件在 VRChat 运行时写 ~/.dsh/surfcore/vrchat/state.json（带 heartbeatAt）；
+  // 这里每 3 秒最多读一次，给**主人私聊**补一句“你可能同时在 VRChat 里”。
+  // 为什么只给私聊：群聊里说“主人现在在 VRChat”等于把主人的私人行踪告诉全群；
+  // 为什么只给主人：别人的私聊没有权限知道主人在玩什么。
+  const VRCHAT_STATE_FILE = path.join(SURFCORE_DIR, 'vrchat', 'state.json');
+  const VRCHAT_UNIFIED_FILE = path.join(SURFCORE_DIR, 'config.json');
+  let vrchatNoticeCache = { at: 0, text: '' };
+  function vrchatNoticeForOwner() {
+    const now = Date.now();
+    if (now - vrchatNoticeCache.at < 3000) return vrchatNoticeCache.text;
+    let text = '';
+    try {
+      const unified = JSON.parse(fs.readFileSync(VRCHAT_UNIFIED_FILE, 'utf8'));
+      if (unified?.vrchat?.noticeInPrivateChat !== false) {
+        const state = JSON.parse(fs.readFileSync(VRCHAT_STATE_FILE, 'utf8'));
+        text = buildVrchatCrossPlatformNotice(state, { now });
+      }
+    } catch {}
+    vrchatNoticeCache = { at: now, text };
+    return text;
+  }
+  function withVrchatContext(key, promptText) {
+    const text = String(promptText ?? '');
+    if (!text || text.includes('【VRChat】')) return promptText;
+    const rawKey = String(key ?? '');
+    if (!rawKey.startsWith('private:')) return promptText;
+    // 没配主人时不知道“谁有权限知道主人在玩游戏”，一律不注入（隐私优先）。
+    if (!cfg.ownerQQ || rawKey !== `private:${cfg.ownerQQ}`) return promptText;
+    const notice = vrchatNoticeForOwner();
+    return notice ? `${notice}\n\n${promptText}` : promptText;
   }
 
   if (!cfg.allow.private.length && !cfg.allow.groups.length && cfg.allowAllWhenEmpty) {
@@ -13268,10 +13302,11 @@ async function main() {
         });
       } catch {}
     }
-    let content = [{ type: 'text', text: withAlignmentContext(key, withSlangContext(promptText)) }];
+    const composedPrompt = withVrchatContext(key, withAlignmentContext(key, withSlangContext(promptText)));
+    let content = [{ type: 'text', text: composedPrompt }];
     if (Array.isArray(opts.media) && opts.media.length > 0) {
       const imageParts = await resolveMediaList(opts.media);
-      content = [{ type: 'text', text: withAlignmentContext(key, withSlangContext(promptText)) }, ...imageParts];
+      content = [{ type: 'text', text: composedPrompt }, ...imageParts];
     }
     // 媒体解析成功后再标记退场，避免解析异常时残留退场标记。
     if (!isCurrentSession(key, sessionId)) throw new Error('投递前会话已重置或权限已变化');
@@ -16585,10 +16620,11 @@ async function main() {
       }
       throw error;
     }
-    let content = [{ type: 'text', text: withAlignmentContext(key, withSlangContext(promptText)) }];
+    const composedPrompt = withVrchatContext(key, withAlignmentContext(key, withSlangContext(promptText)));
+    let content = [{ type: 'text', text: composedPrompt }];
     if (Array.isArray(mediaList) && mediaList.length > 0) {
       const imageParts = await resolveMediaList(mediaList);
-      content = [{ type: 'text', text: withAlignmentContext(key, withSlangContext(promptText)) }, ...imageParts];
+      content = [{ type: 'text', text: composedPrompt }, ...imageParts];
     }
     if (!isCurrentSession(key, sessionId)) throw new Error('投递前会话已重置或权限已变化');
     const accepted = await api.sessions.prompt({
