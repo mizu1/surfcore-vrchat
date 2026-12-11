@@ -8179,7 +8179,7 @@ F("socialV2.voice.ffmpegPath", "ffmpeg 路径", "留空走 PATH", "text", { wide
               ? "当前是 Edge TTS（微软在线）：不读语音页的云端/本地包，云端 503 也能用；语音失败仍然只忽略。"
               : "TTS 用的是「语音」页的配置（voxd / 云端语音包）；语音模型没开或报错时，chatbox 仍然会发。"),
           h("div", { className: "qbw-group" }, "角色移动（外部执行层）"),
-          field("启用角色移动", "插件只发 HTTP 请求，不关心执行层是内存注入还是纯视觉；AI 觉得要靠近/跟随时自己调 vrchat_move", ["move", "enabled"], { kind: "switch" }),
+          field("启用角色移动", "插件只发 HTTP 请求，不关心执行层实现；AI 觉得要靠近/跟随时自己调 vrchat_move", ["move", "enabled"], { kind: "switch" }),
           field("移动服务地址", "默认 http://127.0.0.1:8765（vrchat-follow-agent）；只允许本机回环", ["move", "url"], { kind: "text" }),
           h("div", { className: "qbw-actions" },
             h(Btn, { kind: "qbw-btn2", disabled: busy === "move-test" || !!dirty, onClick: testMove, title: dirty ? "先保存再测试" : "查执行层健康状态" },
